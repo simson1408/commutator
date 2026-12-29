@@ -77,6 +77,13 @@
     commutator.shutdown = false;
     commutator.syncHits = 0;
     commutator.syncAttempts = 0;
+    commutator.opTime = 0;
+    commutator.stabilitySum = 0;
+    commutator.stabilitySamples = 0;
+    commutator.effSum = 0;
+    commutator.effSamples = 0;
+    commutator.empSurvived = 0;
+    commutator.tremorSurvived = 0;
     commutator.rotorSpeed = 0;
     commutator.motorSpeed = 0;
     commutator.leftSwitch.on = true;
@@ -134,6 +141,14 @@
     electricalLoad: 0,      // 0..100 %
     efficiency: 96,         // 40..98 %
     powerOutput: 0,         // effective output watts
+    // Performance scoring metrics
+    opTime: 0,
+    stabilitySum: 0,
+    stabilitySamples: 0,
+    effSum: 0,
+    effSamples: 0,
+    empSurvived: 0,
+    tremorSurvived: 0,
     leftSwitch: {
       id: "A",
       keyLabel: "A",
@@ -865,6 +880,9 @@
           spawnBurst((dep.x + other.x) * 0.5, (dep.y + other.y) * 0.5, "#7dc8ff", 10, 120);
 
           // Combine moving magnetic tremor with EMP / interference rules (fair pacing)
+          if (gameState === STATE.PLAYING && !commutator.shutdown) {
+            commutator.tremorSurvived += 1;
+          }
           commutator.magPulseTimer = Math.max(commutator.magPulseTimer, 2.2);
           if (commutator.empLockTimer > 0) {
             commutator.comboHazardTimer = 3.0;
@@ -902,6 +920,7 @@
         commutator.empLockTimer = Math.max(0, commutator.empLockTimer - dt);
         if (commutator.empLockTimer <= 0) {
           commutator.lockedSwitchId = null;
+          if (!commutator.shutdown) commutator.empSurvived += 1;
           // Changing EMP interval: shortens smoothly as level progresses
           const prog = dcGoalSeconds > 0 ? Math.min(1, dcTime / dcGoalSeconds) : 0;
           const minEmp = currentLevel === 3 ? 5.5 : currentLevel === 2 ? 7.0 : 10.5;
@@ -1061,12 +1080,24 @@
     commutator.rotorAngle += commutator.rotorSpeed * dt;
     commutator.motorAngle += commutator.motorSpeed * dt;
 
-    // Level win progress: accumulate DC time while circuit is closed
-    if (gameState === STATE.PLAYING && commutator.circuitClosed) {
-      dcTime += dt;
-      if (dcTime >= dcGoalSeconds) {
-        dcTime = dcGoalSeconds;
-        gameState = STATE.WIN;
+    // Level win progress: accumulate DC time & performance metrics while playing
+    if (gameState === STATE.PLAYING) {
+      commutator.opTime += dt;
+      if (commutator.circuitClosed) {
+        dcTime += dt;
+        const instantStability = Math.max(
+          0,
+          100 - Math.abs(commutator.magCurrentJitter) * 18 - Math.abs(commutator.voltageJitter) * 6
+        );
+        commutator.stabilitySum += instantStability;
+        commutator.stabilitySamples += 1;
+        commutator.effSum += commutator.efficiency;
+        commutator.effSamples += 1;
+
+        if (dcTime >= dcGoalSeconds) {
+          dcTime = dcGoalSeconds;
+          gameState = STATE.WIN;
+        }
       }
     }
 
@@ -2647,13 +2678,43 @@
     } else if (gameState === STATE.PAUSED) {
       drawOverlay("PAUSED", `Level ${currentLevel} — Take a breather in the cavern.`, "CLICK OR P / ESC: RESUME  •  R: RESTART");
     } else if (gameState === STATE.WIN) {
+      const avgStab =
+        commutator.stabilitySamples > 0
+          ? Math.round(commutator.stabilitySum / commutator.stabilitySamples)
+          : 100;
+      const avgEff =
+        commutator.effSamples > 0
+          ? Math.round(commutator.effSum / commutator.effSamples)
+          : Math.round(commutator.efficiency);
+      const badSwitches = Math.max(0, commutator.syncAttempts - commutator.syncHits);
+      const perfScore =
+        Math.round(avgStab * 0.35 + avgEff * 0.35) +
+        commutator.syncHits * 4 -
+        badSwitches * 3 +
+        commutator.empSurvived * 5 +
+        commutator.tremorSurvived * 2;
+      const tier =
+        perfScore >= 85 ? "GOLD" : perfScore >= 65 ? "SILVER" : "BRONZE";
+      const tierColor =
+        tier === "GOLD" ? "#ffd54f" : tier === "SILVER" ? "#cfd8dc" : "#cd7f32";
+
       drawOverlay(
         `LEVEL ${currentLevel} COMPLETE`,
-        `Direct Current maintained for ${dcGoalSeconds}s!   •   Score: ${score}   •   Best: ${bestScore}`,
+        `Op: ${Math.round(commutator.opTime)}s  •  Stability: ${avgStab}%  •  Rotor Eff: ${avgEff}%  •  OK: ${commutator.syncHits} / Bad: ${badSwitches}  •  EMP: ${commutator.empSurvived}  •  Tremors: ${commutator.tremorSurvived}`,
         currentLevel < 3
           ? `ENTER: NEXT LEVEL (LVL ${currentLevel + 1})   •   R: REPLAY`
           : "R / ENTER: REPLAY LVL 3   •   1: LVL 1   •   2: LVL 2"
       );
+
+      // Bronze / Silver / Gold reward badge
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.font = "800 22px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = tierColor;
+      ctx.shadowColor = tierColor;
+      ctx.shadowBlur = 16;
+      ctx.fillText(`REWARD: ${tier} MEDAL  (SCORE: ${score})`, LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.27);
+      ctx.restore();
     } else if (gameState === STATE.GAMEOVER) {
       drawOverlay(
         "HULL BREACHED",
