@@ -129,6 +129,11 @@
     magCurrentJitter: 0,
     // Combined EMP + magnetic tremor overlapping hazard state
     comboHazardTimer: 0,
+    // Generator thermal, load, cooling & efficiency telemetry
+    coolingActive: false,
+    electricalLoad: 0,      // 0..100 %
+    efficiency: 96,         // 40..98 %
+    powerOutput: 0,         // effective output watts
     leftSwitch: {
       id: "A",
       keyLabel: "A",
@@ -687,6 +692,14 @@
       flipSwitch(commutator.leftSwitch);
     } else if (code === "KeyD" && !e.repeat) {
       flipSwitch(commutator.rightSwitch);
+    } else if (code === "KeyC" && !e.repeat) {
+      commutator.coolingActive = !commutator.coolingActive;
+      addFloater(
+        130,
+        510,
+        commutator.coolingActive ? "COOLING ON [C]" : "COOLING OFF [C]",
+        commutator.coolingActive ? "#68e0ff" : "#9aa8bd"
+      );
     }
   });
 
@@ -912,7 +925,8 @@
         const stressRate = (currentLevel === 3 ? 5.8 : currentLevel === 2 ? 5.2 : 2.8) * lvl3Ramp;
         const heatRate = (currentLevel === 3 ? 4.5 : currentLevel === 2 ? 4.0 : 2.1) * lvl3Ramp;
         commutator.stress = Math.min(100, commutator.stress + stressRate * dt);
-        commutator.heat = Math.min(100, commutator.heat + heatRate * dt);
+        const coolingDrop = commutator.coolingActive ? 6.2 : 0;
+        commutator.heat = Math.max(25, Math.min(100, commutator.heat + (heatRate - coolingDrop) * dt));
         commutator.overload = commutator.stress >= 72 || commutator.heat >= 78;
 
         // Occasional electrical sparks when stressed or overheating
@@ -943,7 +957,7 @@
         }
       } else {
         // Recovery / cooling when circuit is open
-        const coolRate = commutator.shutdown ? 14 : 9.5;
+        const coolRate = (commutator.shutdown ? 14 : 9.5) + (commutator.coolingActive ? 6.5 : 0);
         commutator.stress = Math.max(0, commutator.stress - coolRate * dt);
         commutator.heat = Math.max(25, commutator.heat - (coolRate * 0.85) * dt);
         commutator.overload = false;
@@ -1007,10 +1021,20 @@
     if (!commutator.circuitClosed && commutator.current < 0.05) commutator.current = 0;
     if (!commutator.circuitClosed && commutator.voltage < 0.05) commutator.voltage = 0;
 
-    // Spin rotor & motor using electrical power (P = V * I), acceleration, deceleration & inertia
+    // Generator load, efficiency & effective power output affecting rotor performance
+    const baseLoad = commutator.circuitClosed
+      ? 62 + commutator.stress * 0.3 + (commutator.coolingActive ? 12 : 0)
+      : commutator.coolingActive ? 14 : 0;
+    commutator.electricalLoad = Math.min(100, baseLoad);
+    const heatPenalty = Math.max(0, (commutator.heat - 45) * 0.58);
+    const magPenalty = commutator.magInterference * 14;
+    commutator.efficiency = Math.max(40, Math.min(98, 98 - heatPenalty - magPenalty));
+
+    // Spin rotor & motor using effective power output (P * efficiency), acceleration, deceleration & inertia
     commutator.power = commutator.voltage * commutator.current;
+    commutator.powerOutput = commutator.power * (commutator.efficiency / 100);
     const magDrag = commutator.magInterference * 1.45; // temporary magnetic braking/ripple
-    const driveTorque = commutator.power * 0.095; // torque proportional to electrical power
+    const driveTorque = commutator.powerOutput * 0.095; // torque scaled by generator efficiency
     const dragTorque =
       commutator.rotorSpeed * (commutator.rotorDrag + magDrag * 0.35) +
       (commutator.rotorSpeed > 0 ? 0.35 : 0); // viscous + static bearing friction
@@ -1610,6 +1634,24 @@
     ctx.fillRect(gx, gy - 12, 118, 7);
     ctx.fillStyle = overheat ? "#ff5252" : commutator.heat >= 55 ? "#ffaa2b" : "#38a3ff";
     ctx.fillRect(gx + 1, gy - 11, 116 * Math.max(0.03, hRatio), 5);
+
+    // Generator telemetry readout (Temp, Out, Load, Cooling [C], Efficiency)
+    ctx.textAlign = "left";
+    ctx.font = "700 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = overheat ? "#ff858e" : "#9ec8f0";
+    ctx.fillText(`TEMP: ${Math.round(commutator.heat)}°C   EFF: ${Math.round(commutator.efficiency)}%`, gx, gy - 22);
+    ctx.fillStyle = "#79a3cc";
+    ctx.fillText(
+      `OUT: ${Math.round(commutator.powerOutput)}W  LOAD: ${Math.round(commutator.electricalLoad)}%`,
+      gx,
+      gy - 34
+    );
+    ctx.fillStyle = commutator.coolingActive ? "#68e0ff" : "#6b809c";
+    ctx.fillText(
+      `COOLING [C]: ${commutator.coolingActive ? "ON" : "OFF"}`,
+      gx,
+      gy - 46
+    );
 
     // Spinning flywheel/coil on right side of generator
     const fx = gx + 88;
