@@ -68,6 +68,9 @@
     commutator.empLockTimer = 0;
     commutator.lockedSwitchId = null;
     commutator.empFlash = 0;
+    commutator.empStrength = "LOW";
+    commutator.empConsecutiveLeft = 0;
+    commutator.empRecoveryTimer = 0;
     commutator.comboHazardTimer = 0;
     commutator.magPulseTimer = 0;
     commutator.magNextPulse = level === 3 ? 6.5 : 9.0;
@@ -116,13 +119,16 @@
     syncFeedbackTimer: 0,
     syncBonusTimer: 0,      // brief boost after a timed sync flip
     syncWindowHalf: 0.42,   // radians around 0°/180° considered in-sync
-    // Periodic EMP interference rules
+    // Periodic EMP interference rules (variable strength, consecutive bursts & recovery)
     lastUsedSwitchId: "A",
     empInterval: 15.0,
     empCountdown: 15.0,
     empLockTimer: 0,
     lockedSwitchId: null,
     empFlash: 0,
+    empStrength: "LOW",     // "LOW" | "HIGH" | "CRITICAL"
+    empConsecutiveLeft: 0,  // remaining follow-up pulses in current burst
+    empRecoveryTimer: 0,    // grace recovery period after EMP burst
     // Overload, instability, stress, overheating & auto-shutdown
     stress: 0,              // 0..100 %
     heat: 25,               // 25..100 °C equivalent (%)
@@ -911,31 +917,74 @@
       commutator.syncBonusTimer = Math.max(0, commutator.syncBonusTimer - dt);
     }
 
-    // Periodic EMP pulse: locks the most recently used switch temporarily
+    // Periodic EMP pulse: variable strength, longer locks, consecutive events & recovery
+    // Always locks the most recently used switch
     if (commutator.empFlash > 0) {
       commutator.empFlash = Math.max(0, commutator.empFlash - dt * 2.2);
     }
     if (gameState === STATE.PLAYING) {
-      if (commutator.empLockTimer > 0) {
+      if (commutator.empRecoveryTimer > 0) {
+        commutator.empRecoveryTimer = Math.max(0, commutator.empRecoveryTimer - dt);
+        // Slightly faster stress relief during EMP recovery period
+        commutator.stress = Math.max(0, commutator.stress - 2.5 * dt);
+      } else if (commutator.empLockTimer > 0) {
         commutator.empLockTimer = Math.max(0, commutator.empLockTimer - dt);
         if (commutator.empLockTimer <= 0) {
           commutator.lockedSwitchId = null;
           if (!commutator.shutdown) commutator.empSurvived += 1;
-          // Changing EMP interval: shortens smoothly as level progresses
-          const prog = dcGoalSeconds > 0 ? Math.min(1, dcTime / dcGoalSeconds) : 0;
-          const minEmp = currentLevel === 3 ? 5.5 : currentLevel === 2 ? 7.0 : 10.5;
-          commutator.empCountdown = Math.max(minEmp, commutator.empInterval - prog * 3.5);
+
+          if (commutator.empConsecutiveLeft > 0) {
+            // Trigger short consecutive follow-up EMP pulse
+            commutator.empConsecutiveLeft -= 1;
+            commutator.empCountdown = 1.8;
+          } else {
+            // Enter recovery period before next variable EMP interval
+            commutator.empRecoveryTimer = 3.5;
+            const prog = dcGoalSeconds > 0 ? Math.min(1, dcTime / dcGoalSeconds) : 0;
+            const minEmp = currentLevel === 3 ? 6.0 : currentLevel === 2 ? 7.5 : 10.5;
+            const jitter = (Math.random() - 0.5) * 2.2;
+            commutator.empCountdown = Math.max(minEmp, commutator.empInterval - prog * 3.2 + jitter);
+          }
         }
       } else {
         commutator.empCountdown -= dt;
         if (commutator.empCountdown <= 0) {
+          // Pick EMP strength based on level & randomness
+          const roll = Math.random();
+          if (currentLevel === 3 && roll > 0.55) {
+            commutator.empStrength = "CRITICAL";
+            commutator.empLockTimer = 7.2;
+            commutator.empFlash = 1.0;
+            triggerShake(0.3, 8.5);
+            commutator.stress = Math.min(92, commutator.stress + 8);
+          } else if (roll > 0.42 || currentLevel >= 2) {
+            commutator.empStrength = "HIGH";
+            commutator.empLockTimer = 5.8;
+            commutator.empFlash = 0.85;
+            triggerShake(0.24, 6.5);
+            commutator.stress = Math.min(92, commutator.stress + 4);
+          } else {
+            commutator.empStrength = "LOW";
+            commutator.empLockTimer = 4.2;
+            commutator.empFlash = 0.65;
+            triggerShake(0.18, 4.5);
+          }
+
+          // Chance of consecutive EMP burst (never exceeds 1 extra follow-up)
+          if (commutator.empConsecutiveLeft === 0 && currentLevel >= 2 && Math.random() < 0.35) {
+            commutator.empConsecutiveLeft = 1;
+          }
+
+          // Lock the most recently used switch
           commutator.lockedSwitchId = commutator.lastUsedSwitchId || "A";
-          commutator.empLockTimer = 4.5;
-          commutator.empFlash = 1.0;
-          triggerShake(0.22, 6);
           const lockedSw = commutator.lockedSwitchId === "A" ? ls : rs;
           spawnBurst(lockedSw.x, lockedSw.y, "#a478ff", 18, 180);
-          addFloater(lockedSw.x, lockedSw.y - 38, `EMP LOCK: BRUSH ${lockedSw.id}`, "#c5a3ff");
+          addFloater(
+            lockedSw.x,
+            lockedSw.y - 38,
+            `${commutator.empStrength} EMP: BRUSH ${lockedSw.id}`,
+            "#c5a3ff"
+          );
         }
       }
     }
@@ -2226,11 +2275,18 @@
           cx,
           meterY + 24
         );
+      } else if (commutator.empRecoveryTimer > 0) {
+        ctx.fillStyle = "#7dffbb";
+        ctx.fillText(
+          `EMP RECOVERY (${commutator.empRecoveryTimer.toFixed(1)}s)  |  STRESS: ${Math.round(commutator.stress)}%  |  TEMP: ${Math.round(commutator.heat)}°C`,
+          cx,
+          meterY + 24
+        );
       } else if (commutator.empLockTimer > 0 && commutator.lockedSwitchId) {
         const other = commutator.lockedSwitchId === "A" ? "B [D]" : "A [A]";
         ctx.fillStyle = "#c9a6ff";
         ctx.fillText(
-          `EMP ACTIVE: BRUSH ${commutator.lockedSwitchId} LOCKED (${commutator.empLockTimer.toFixed(1)}s) — USE BRUSH ${other}`,
+          `${commutator.empStrength} EMP: BRUSH ${commutator.lockedSwitchId} LOCKED (${commutator.empLockTimer.toFixed(1)}s) — USE BRUSH ${other}`,
           cx,
           meterY + 24
         );
