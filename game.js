@@ -798,11 +798,14 @@
       }
     }
 
-    // Smooth movement, wall bounce, tremors & orbiting flux particles for magnetic ore deposits
+    // Smooth movement (faster with level & progression), wall bounce, tremors & orbiting flux particles
+    const oreSpeedMult =
+      (currentLevel === 3 ? 1.45 : currentLevel === 2 ? 1.22 : 1.0) +
+      (dcGoalSeconds > 0 ? (dcTime / dcGoalSeconds) * 0.35 : 0);
     for (let i = 0; i < magneticDeposits.length; i++) {
       const dep = magneticDeposits[i];
-      dep.x += dep.vx * dt;
-      dep.y += dep.vy * dt;
+      dep.x += dep.vx * oreSpeedMult * dt;
+      dep.y += dep.vy * oreSpeedMult * dt;
 
       // Keep deposits smoothly drifting within cavern area above the commutator deck
       const minX = 96;
@@ -899,7 +902,10 @@
         commutator.empLockTimer = Math.max(0, commutator.empLockTimer - dt);
         if (commutator.empLockTimer <= 0) {
           commutator.lockedSwitchId = null;
-          commutator.empCountdown = commutator.empInterval;
+          // Changing EMP interval: shortens smoothly as level progresses
+          const prog = dcGoalSeconds > 0 ? Math.min(1, dcTime / dcGoalSeconds) : 0;
+          const minEmp = currentLevel === 3 ? 5.5 : currentLevel === 2 ? 7.0 : 10.5;
+          commutator.empCountdown = Math.max(minEmp, commutator.empInterval - prog * 3.5);
         }
       } else {
         commutator.empCountdown -= dt;
@@ -1171,9 +1177,14 @@
     }
 
     hazardSpawnTimer -= dt;
-    if (hazardSpawnTimer <= 0 && hazards.length < 4 + wave) {
+    if (hazardSpawnTimer <= 0 && hazards.length < 4 + wave + currentLevel) {
       spawnHazard();
-      hazardSpawnTimer = Math.max(0.65, 2.0 - wave * 0.14);
+      // Advanced hazard pattern: paired flanking spawn at higher difficulty / progression
+      const prog = dcGoalSeconds > 0 ? dcTime / dcGoalSeconds : 0;
+      if (currentLevel >= 2 && prog > 0.35 && Math.random() < 0.45) {
+        spawnHazard();
+      }
+      hazardSpawnTimer = Math.max(0.55, 2.0 - wave * 0.14 - currentLevel * 0.12 - prog * 0.25);
     }
 
     // Update bolts
@@ -2186,6 +2197,13 @@
         ctx.fillStyle = "#c9a6ff";
         ctx.fillText(
           `EMP ACTIVE: BRUSH ${commutator.lockedSwitchId} LOCKED (${commutator.empLockTimer.toFixed(1)}s) — USE BRUSH ${other}`,
+          cx,
+          meterY + 24
+        );
+      } else if (commutator.empCountdown <= 3.0) {
+        ctx.fillStyle = "#ff9e80";
+        ctx.fillText(
+          `EARLY WARNING: EMP IN ${commutator.empCountdown.toFixed(1)}s  |  STRESS: ${Math.round(commutator.stress)}%`,
           cx,
           meterY + 24
         );
