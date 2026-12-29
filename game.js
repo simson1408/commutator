@@ -33,14 +33,22 @@
     GAMEOVER: "gameover",
   };
 
-  // Level progression: Lvl 1 = 300s, Lvl 2 = 45s, Lvl 3 = 60s, Lvl 4 = 75s (Final Overdrive)
+  // Level progression: Lvl 1 = 300s, Lvl 2 = 45s, Lvl 3 = 60s, Lvl 4 = 75s, Lvl 5 = 120s (Ultimate Reactor)
   let currentLevel = 1;
   let dcGoalSeconds = 300;
   let dcTime = 0;
 
   function configureLevel(level) {
     currentLevel = level;
-    if (level === 4) {
+    if (level === 5) {
+      dcGoalSeconds = 120;
+      commutator.sourceVoltage = 48.0;
+      commutator.empInterval = 6.5;
+      commutator.empCountdown = 6.5;
+      commutator.syncWindowHalf = 0.22; // ultimate precision window
+      commutator.rotorInertia = 1.25;   // ultra-fast rotating components
+      commutator.rotorDrag = 0.45;
+    } else if (level === 4) {
       dcGoalSeconds = 75;
       commutator.sourceVoltage = 42.0;
       commutator.empInterval = 7.5;
@@ -663,6 +671,13 @@
       return;
     }
 
+    if ((gameState === STATE.TITLE || gameState === STATE.GAMEOVER || gameState === STATE.WIN) && code === "Digit5") {
+      currentLevel = 5;
+      resetGame();
+      gameState = STATE.PLAYING;
+      return;
+    }
+
     if ((gameState === STATE.TITLE || gameState === STATE.GAMEOVER || gameState === STATE.WIN) && code === "Digit4") {
       currentLevel = 4;
       resetGame();
@@ -698,7 +713,7 @@
     }
 
     if (gameState === STATE.WIN && (code === "Enter" || code === "Space" || code === "KeyR")) {
-      if (code !== "KeyR" && currentLevel < 4) {
+      if (code !== "KeyR" && currentLevel < 5) {
         currentLevel += 1;
       }
       resetGame();
@@ -2005,8 +2020,8 @@
     ctx.lineTo(-(radius + 12), 10);
     ctx.stroke();
 
-    // Additional flanking satellite commutator arrays in Level 4 (multiple commutator arrays)
-    if (currentLevel === 4) {
+    // Additional flanking satellite commutator arrays in Levels 4 & 5
+    if (currentLevel >= 4) {
       const drawSat = (sx, sy, active, color) => {
         ctx.save();
         ctx.translate(sx, sy);
@@ -2947,12 +2962,20 @@
         tier === "GOLD" ? "#ffd54f" : tier === "SILVER" ? "#cfd8dc" : "#cd7f32";
 
       drawOverlay(
-        `LEVEL ${currentLevel} COMPLETE`,
+        currentLevel === 5 ? "CONGRATULATIONS!" : `LEVEL ${currentLevel} COMPLETE`,
         `Op: ${Math.round(commutator.opTime)}s  •  Stability: ${avgStab}%  •  Rotor Eff: ${avgEff}%  •  OK: ${commutator.syncHits} / Bad: ${badSwitches}  •  EMP: ${commutator.empSurvived}  •  Tremors: ${commutator.tremorSurvived}`,
-        currentLevel < 4
+        currentLevel < 5
           ? `ENTER: NEXT LEVEL (LVL ${currentLevel + 1})   •   R: REPLAY`
-          : "R / ENTER: REPLAY LVL 4   •   1/2/3: SELECT LEVEL"
+          : "FINAL REACTOR MASTERED!   •   R / ENTER: REPLAY   •   1–5: SELECT LEVEL"
       );
+
+      // Final victory celebration sparks when Level 5 is completed
+      if (currentLevel === 5 && Math.random() < 0.25) {
+        const vx = LOGICAL_WIDTH * 0.5 + (Math.random() - 0.5) * 420;
+        const vy = 220 + Math.random() * 140;
+        const vc = Math.random() > 0.5 ? "#ffd54f" : "#4fd8ff";
+        spawnBurst(vx, vy, vc, 8, 170);
+      }
 
       // Bronze / Silver / Gold reward badge
       ctx.save();
