@@ -33,14 +33,22 @@
     GAMEOVER: "gameover",
   };
 
-  // Level progression: Level 1 = 300s DC, Level 2 = 45s DC (advanced)
+  // Level progression: Level 1 = 300s, Level 2 = 45s, Level 3 = 60s (escalating)
   let currentLevel = 1;
   let dcGoalSeconds = 300;
   let dcTime = 0;
 
   function configureLevel(level) {
     currentLevel = level;
-    if (level === 2) {
+    if (level === 3) {
+      dcGoalSeconds = 60;
+      commutator.sourceVoltage = 36.0;
+      commutator.empInterval = 9.0;
+      commutator.empCountdown = 9.0;
+      commutator.syncWindowHalf = 0.28; // tightest timing window
+      commutator.rotorInertia = 1.6;    // very lively rotor
+      commutator.rotorDrag = 0.55;
+    } else if (level === 2) {
       dcGoalSeconds = 45;
       commutator.sourceVoltage = 32.0;
       commutator.empInterval = 10.0;
@@ -60,6 +68,9 @@
     commutator.empLockTimer = 0;
     commutator.lockedSwitchId = null;
     commutator.empFlash = 0;
+    commutator.comboHazardTimer = 0;
+    commutator.magPulseTimer = 0;
+    commutator.magNextPulse = level === 3 ? 6.5 : 9.0;
     commutator.stress = 0;
     commutator.heat = 25;
     commutator.overload = false;
@@ -616,6 +627,13 @@
       return;
     }
 
+    if ((gameState === STATE.TITLE || gameState === STATE.GAMEOVER || gameState === STATE.WIN) && code === "Digit3") {
+      currentLevel = 3;
+      resetGame();
+      gameState = STATE.PLAYING;
+      return;
+    }
+
     if ((gameState === STATE.TITLE || gameState === STATE.GAMEOVER || gameState === STATE.WIN) && code === "Digit2") {
       currentLevel = 2;
       resetGame();
@@ -637,8 +655,8 @@
     }
 
     if (gameState === STATE.WIN && (code === "Enter" || code === "Space" || code === "KeyR")) {
-      if (code !== "KeyR" && currentLevel === 1) {
-        currentLevel = 2;
+      if (code !== "KeyR" && currentLevel < 3) {
+        currentLevel += 1;
       }
       resetGame();
       gameState = STATE.PLAYING;
@@ -889,9 +907,10 @@
 
     if (gameState === STATE.PLAYING) {
       if (commutator.circuitClosed) {
-        // Sustained closed-circuit load builds stress & heat (faster in Level 2)
-        const stressRate = currentLevel === 2 ? 5.2 : 2.8;
-        const heatRate = currentLevel === 2 ? 4.0 : 2.1;
+        // Sustained closed-circuit load builds stress & heat (ramps up over time in Level 3)
+        const lvl3Ramp = currentLevel === 3 ? 1 + (dcTime / dcGoalSeconds) * 0.6 : 1;
+        const stressRate = (currentLevel === 3 ? 5.8 : currentLevel === 2 ? 5.2 : 2.8) * lvl3Ramp;
+        const heatRate = (currentLevel === 3 ? 4.5 : currentLevel === 2 ? 4.0 : 2.1) * lvl3Ramp;
         commutator.stress = Math.min(100, commutator.stress + stressRate * dt);
         commutator.heat = Math.min(100, commutator.heat + heatRate * dt);
         commutator.overload = commutator.stress >= 72 || commutator.heat >= 78;
@@ -2533,8 +2552,8 @@
     if (gameState === STATE.TITLE) {
       drawOverlay(
         "COBALT COMMUTATOR",
-        "Lvl 1: 300s DC  •  Lvl 2: 45s DC (Faster Rotors, EMP & Overload)",
-        "ENTER / CLICK: START LVL 1   •   PRESS 2: START LVL 2"
+        "Lvl 1: 300s  •  Lvl 2: 45s  •  Lvl 3: 60s (EMP, Mag Ore & Overload)",
+        "ENTER: LVL 1   •   2: LVL 2   •   3: LVL 3"
       );
     } else if (gameState === STATE.PAUSED) {
       drawOverlay("PAUSED", `Level ${currentLevel} — Take a breather in the cavern.`, "CLICK OR P / ESC: RESUME  •  R: RESTART");
@@ -2542,15 +2561,15 @@
       drawOverlay(
         `LEVEL ${currentLevel} COMPLETE`,
         `Direct Current maintained for ${dcGoalSeconds}s!   •   Score: ${score}   •   Best: ${bestScore}`,
-        currentLevel === 1
-          ? "ENTER: NEXT LEVEL (LVL 2)   •   R: REPLAY LVL 1"
-          : "R / ENTER: REPLAY LVL 2   •   1: PLAY LVL 1"
+        currentLevel < 3
+          ? `ENTER: NEXT LEVEL (LVL ${currentLevel + 1})   •   R: REPLAY`
+          : "R / ENTER: REPLAY LVL 3   •   1: LVL 1   •   2: LVL 2"
       );
     } else if (gameState === STATE.GAMEOVER) {
       drawOverlay(
         "HULL BREACHED",
         `Level ${currentLevel} DC: ${Math.floor(dcTime)} / ${dcGoalSeconds}s   •   Score: ${score}   •   Best: ${bestScore}`,
-        "R / ENTER: RESTART   •   1: LVL 1   •   2: LVL 2"
+        "R / ENTER: RESTART   •   1: LVL 1   •   2: LVL 2   •   3: LVL 3"
       );
     }
 
