@@ -111,6 +111,11 @@
     overload: false,
     voltageJitter: 0,
     shutdown: false,
+    // Magnetic field interference on brushes, wires, current & rotor
+    magInterference: 0,     // 0..1 intensity
+    magPulseTimer: 0,
+    magNextPulse: 9.0,
+    magCurrentJitter: 0,
     leftSwitch: {
       id: "A",
       keyLabel: "A",
@@ -865,13 +870,46 @@
     commutator.voltageJitter =
       instabilityAmp > 0 ? Math.sin(elapsedTime * 27) * instabilityAmp : 0;
 
+    // Magnetic field interference (from periodic surge OR player entering a deposit field)
+    let nearDeposit = 0;
+    for (const dep of magneticDeposits) {
+      const dist = Math.hypot(dep.x - player.x, dep.y - player.y);
+      if (dist < dep.fieldRadius) {
+        nearDeposit = Math.max(nearDeposit, 1 - dist / dep.fieldRadius);
+      }
+    }
+    if (gameState === STATE.PLAYING) {
+      if (commutator.magPulseTimer > 0) {
+        commutator.magPulseTimer = Math.max(0, commutator.magPulseTimer - dt);
+        if (commutator.magPulseTimer <= 0) {
+          commutator.magNextPulse = currentLevel === 2 ? 9.5 : 13.5;
+          addFloater(commutator.cx, commutator.cy - 44, "MAG FIELD CLEARED", "#7dc8ff");
+        }
+      } else {
+        commutator.magNextPulse -= dt;
+        if (commutator.magNextPulse <= 0) {
+          commutator.magPulseTimer = 4.0;
+          addFloater(commutator.cx, commutator.cy - 44, "MAGNETIC INTERFERENCE!", "#66d9ff");
+        }
+      }
+    }
+    const targetMag = Math.max(nearDeposit * 0.85, commutator.magPulseTimer > 0 ? 1.0 : 0);
+    commutator.magInterference += (targetMag - commutator.magInterference) * Math.min(1, dt * 4.0);
+    if (commutator.magInterference < 0.02) commutator.magInterference = 0;
+
+    // Temporary current instability while magnetic interference is active
+    commutator.magCurrentJitter =
+      commutator.circuitClosed && commutator.magInterference > 0
+        ? Math.sin(elapsedTime * 22) * 1.45 * commutator.magInterference
+        : 0;
+
     const syncBoost = commutator.syncBonusTimer > 0 ? 1.15 : 1.0;
     const overloadSurge = commutator.overload ? 1.22 : 1.0;
     const targetVoltage = commutator.circuitClosed
       ? Math.max(0, commutator.sourceVoltage * syncBoost + commutator.voltageJitter)
       : 0.0;
     const targetCurrent = commutator.circuitClosed
-      ? 4.8 * syncBoost * overloadSurge
+      ? Math.max(0.5, 4.8 * syncBoost * overloadSurge + commutator.magCurrentJitter)
       : 0.0;
     commutator.voltage += (targetVoltage - commutator.voltage) * Math.min(1, dt * 10);
     commutator.current += (targetCurrent - commutator.current) * Math.min(1, dt * 10);
@@ -880,9 +918,10 @@
 
     // Spin rotor & motor using electrical power (P = V * I), acceleration, deceleration & inertia
     commutator.power = commutator.voltage * commutator.current;
+    const magDrag = commutator.magInterference * 1.45; // temporary magnetic braking/ripple
     const driveTorque = commutator.power * 0.095; // torque proportional to electrical power
     const dragTorque =
-      commutator.rotorSpeed * commutator.rotorDrag +
+      commutator.rotorSpeed * (commutator.rotorDrag + magDrag * 0.35) +
       (commutator.rotorSpeed > 0 ? 0.35 : 0); // viscous + static bearing friction
     commutator.rotorAccelRate = (driveTorque - dragTorque) / commutator.rotorInertia;
     commutator.rotorSpeed += commutator.rotorAccelRate * dt;
@@ -1677,19 +1716,23 @@
 
     ctx.restore();
 
-    // Brush contact arms
+    // Brush contact arms (jitter slightly under magnetic field interference)
     const drawBrushArm = (side, sw, color) => {
+      const magJitter =
+        commutator.magInterference > 0
+          ? Math.sin(elapsedTime * 42 + (side === "left" ? 0 : 1.7)) * 4.5 * commutator.magInterference
+          : 0;
       const tipX =
         side === "left"
-          ? cx - radius - 18 + sw.armProgress * 18
-          : cx + radius + 18 - sw.armProgress * 18;
+          ? cx - radius - 18 + sw.armProgress * 18 - Math.abs(magJitter) * 0.4
+          : cx + radius + 18 - sw.armProgress * 18 + Math.abs(magJitter) * 0.4;
       const baseX = side === "left" ? cx - radius - 34 : cx + radius + 34;
 
-      ctx.strokeStyle = "#5c7596";
+      ctx.strokeStyle = commutator.magInterference > 0.25 ? "#6ccfff" : "#5c7596";
       ctx.lineWidth = 7;
       ctx.beginPath();
       ctx.moveTo(baseX, cy);
-      ctx.lineTo(tipX, cy);
+      ctx.lineTo(tipX, cy + magJitter * 0.35);
       ctx.stroke();
 
       // Carbon brush tip
@@ -1698,7 +1741,7 @@
         ctx.shadowColor = color;
         ctx.shadowBlur = 12;
       }
-      ctx.fillRect(tipX - 5, cy - 8, 10, 16);
+      ctx.fillRect(tipX - 5, cy - 8 + magJitter * 0.35, 10, 16);
       ctx.shadowBlur = 0;
 
       // Contact spark flicker when ON
@@ -1805,10 +1848,11 @@
 
       if (active) {
         ctx.save();
-        ctx.strokeStyle = "#e6f7ff";
-        ctx.lineWidth = 2.2;
-        ctx.setLineDash([8, 16]);
-        ctx.lineDashOffset = -elapsedTime * 72 * speed;
+        ctx.strokeStyle = commutator.magInterference > 0.3 ? "#8ce6ff" : "#e6f7ff";
+        ctx.lineWidth = commutator.magInterference > 0.3 ? 2.8 : 2.2;
+        ctx.setLineDash(commutator.magInterference > 0.3 ? [5, 10] : [8, 16]);
+        ctx.lineDashOffset =
+          -elapsedTime * 72 * speed * (1 + commutator.magInterference * 0.6);
         ctx.beginPath();
         points.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
         ctx.stroke();
