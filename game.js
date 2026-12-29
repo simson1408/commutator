@@ -82,20 +82,24 @@
   // Background ambient elements
   const dustMotes = [];
   const ceilingCrystals = [];
+  const sideCrystals = [];
   const wallBeams = [];
   const lanterns = [];
+  const cables = [];
+  const warningLights = [];
+  const steamPuffs = [];
 
   function initMineBackground() {
     dustMotes.length = 0;
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 72; i++) {
       dustMotes.push({
         x: Math.random() * LOGICAL_WIDTH,
         y: Math.random() * LOGICAL_HEIGHT,
-        r: 0.8 + Math.random() * 2.1,
+        r: 0.8 + Math.random() * 2.2,
         vx: -8 + Math.random() * 16,
         vy: -14 - Math.random() * 18,
         alpha: 0.15 + Math.random() * 0.45,
-        hue: Math.random() > 0.25 ? POLARITY.COBALT : POLARITY.AMBER,
+        hue: Math.random() > 0.22 ? POLARITY.COBALT : POLARITY.AMBER,
       });
     }
 
@@ -112,6 +116,7 @@
           w: 8 + Math.random() * 10,
           tilt: (Math.random() - 0.5) * 0.5,
           bright: 0.45 + Math.random() * 0.55,
+          phase: Math.random() * Math.PI * 2,
         });
       }
       ceilingCrystals.push({
@@ -121,7 +126,40 @@
       });
     }
 
+    // Side-wall & lower-edge glowing cobalt ore veins
+    sideCrystals.length = 0;
+    const wallSpots = [
+      { x: 26, y: 240, dir: 1 },
+      { x: 22, y: 390, dir: 1 },
+      { x: 1254, y: 210, dir: -1 },
+      { x: 1256, y: 375, dir: -1 },
+      { x: 1252, y: 505, dir: -1 },
+      { x: 430, y: 632, dir: 0 },
+      { x: 870, y: 632, dir: 0 },
+    ];
+    for (const spot of wallSpots) {
+      const shards = [];
+      const n = 3 + Math.floor(Math.random() * 2);
+      for (let s = 0; s < n; s++) {
+        shards.push({
+          ox: (s - (n - 1) / 2) * 11,
+          oy: (s - (n - 1) / 2) * 6 * (spot.dir !== 0 ? 1 : 0),
+          len: 22 + Math.random() * 26,
+          w: 9 + Math.random() * 6,
+          angle:
+            spot.dir === 1
+              ? -0.25 + Math.random() * 0.5
+              : spot.dir === -1
+                ? Math.PI - 0.25 + Math.random() * 0.5
+                : -Math.PI * 0.5 + (Math.random() - 0.5) * 0.65,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+      sideCrystals.push({ x: spot.x, y: spot.y, shards });
+    }
+
     wallBeams.length = 0;
+    lanterns.length = 0;
     for (let x = 140; x < LOGICAL_WIDTH; x += 250) {
       wallBeams.push({
         x,
@@ -129,8 +167,41 @@
       });
       lanterns.push({
         x: x + 13,
-        y: 118 + Math.random() * 26,
+        y: 118 + Math.random() * 22,
         phase: Math.random() * Math.PI * 2,
+      });
+    }
+
+    // Sagging electrical cables connecting beams & generator
+    cables.length = 0;
+    cables.push(
+      { x1: 153, y1: 92, x2: 403, y2: 108, sag: 58, phase: 0.2, speed: 0.55 },
+      { x1: 403, y1: 86, x2: 653, y2: 98, sag: 74, phase: 1.7, speed: 0.42 },
+      { x1: 653, y1: 92, x2: 903, y2: 88, sag: 62, phase: 3.1, speed: 0.6 },
+      { x1: 903, y1: 98, x2: 1153, y2: 110, sag: 68, phase: 4.5, speed: 0.48 },
+      { x1: 162, y1: 545, x2: 403, y2: 175, sag: 40, phase: 2.2, speed: 0.75 },
+      { x1: 1080, y1: 552, x2: 1153, y2: 190, sag: 34, phase: 0.9, speed: 0.68 }
+    );
+
+    // Blinking industrial warning lights on support beams & generator
+    warningLights.length = 0;
+    warningLights.push(
+      { x: 153, y: 186, color: "#ff5a36", phase: 0.0 },
+      { x: 653, y: 146, color: "#ffaa2b", phase: 1.6 },
+      { x: 1153, y: 186, color: "#ff5a36", phase: 3.1 },
+      { x: 176, y: 500, color: "#ffaa2b", phase: 0.8 },
+      { x: 1104, y: 520, color: "#ff5a36", phase: 2.4 }
+    );
+
+    steamPuffs.length = 0;
+    for (let i = 0; i < 16; i++) {
+      steamPuffs.push({
+        x: 112 + Math.random() * 14,
+        y: 492 - Math.random() * 90,
+        r: 7 + Math.random() * 14,
+        vy: -22 - Math.random() * 18,
+        vx: 8 + Math.random() * 10,
+        alpha: Math.random() * 0.25,
       });
     }
   }
@@ -419,6 +490,22 @@
       if (d.x > LOGICAL_WIDTH + 10) d.x = -10;
     }
 
+    // Rising steam from generator exhaust stack
+    for (const s of steamPuffs) {
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.r += 9 * dt;
+      s.alpha -= 0.08 * dt;
+      if (s.alpha <= 0 || s.y < 330) {
+        s.x = 112 + (Math.random() - 0.5) * 8;
+        s.y = 496;
+        s.r = 6 + Math.random() * 6;
+        s.vx = 6 + Math.random() * 14;
+        s.vy = -24 - Math.random() * 18;
+        s.alpha = 0.22 + Math.random() * 0.12;
+      }
+    }
+
     if (shakeTimer > 0) {
       shakeTimer = Math.max(0, shakeTimer - dt);
     }
@@ -672,7 +759,8 @@
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-    // Distant glowing cobalt seam haze
+    // Distant glowing cobalt seam haze (pulsing)
+    const seamPulse = 0.88 + Math.sin(elapsedTime * 1.4) * 0.12;
     const haze = ctx.createRadialGradient(
       LOGICAL_WIDTH * 0.5,
       LOGICAL_HEIGHT * 0.42,
@@ -681,8 +769,8 @@
       LOGICAL_HEIGHT * 0.42,
       580
     );
-    haze.addColorStop(0, "rgba(38, 128, 255, 0.14)");
-    haze.addColorStop(0.55, "rgba(18, 72, 160, 0.06)");
+    haze.addColorStop(0, `rgba(38, 128, 255, ${0.16 * seamPulse})`);
+    haze.addColorStop(0.55, `rgba(18, 72, 160, ${0.07 * seamPulse})`);
     haze.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = haze;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
@@ -711,6 +799,12 @@
       ctx.fillRect(beam.x, 0, 4, LOGICAL_HEIGHT);
       ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
       ctx.fillRect(beam.x + beam.width - 5, 0, 5, LOGICAL_HEIGHT);
+      // Cross-brace bolts
+      ctx.fillStyle = "#263d5c";
+      for (let by = 90; by < LOGICAL_HEIGHT - 80; by += 80) {
+        ctx.fillRect(beam.x + 6, by, 4, 4);
+        ctx.fillRect(beam.x + beam.width - 10, by, 4, 4);
+      }
     }
 
     // Horizontal upper mine girder
@@ -718,6 +812,42 @@
     ctx.fillRect(0, 42, LOGICAL_WIDTH, 18);
     ctx.fillStyle = "#1c2e47";
     ctx.fillRect(0, 42, LOGICAL_WIDTH, 3);
+
+    // Electrical cables (sagging catenary curves + animated power pulses)
+    for (const c of cables) {
+      const mx = (c.x1 + c.x2) * 0.5;
+      const my = Math.max(c.y1, c.y2) + c.sag;
+
+      // Cable shadow/sheath
+      ctx.strokeStyle = "#060b12";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(c.x1, c.y1 + 2);
+      ctx.quadraticCurveTo(mx, my + 2, c.x2, c.y2 + 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#24364f";
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(c.x1, c.y1);
+      ctx.quadraticCurveTo(mx, my, c.x2, c.y2);
+      ctx.stroke();
+
+      // Traveling electric pulse along cable
+      const t = (elapsedTime * c.speed + c.phase) % 1;
+      const inv = 1 - t;
+      const px = inv * inv * c.x1 + 2 * inv * t * mx + t * t * c.x2;
+      const py = inv * inv * c.y1 + 2 * inv * t * my + t * t * c.y2;
+
+      const pulseGlow = ctx.createRadialGradient(px, py, 1, px, py, 18);
+      pulseGlow.addColorStop(0, "rgba(120, 212, 255, 0.85)");
+      pulseGlow.addColorStop(0.45, "rgba(56, 163, 255, 0.25)");
+      pulseGlow.addColorStop(1, "rgba(56, 163, 255, 0)");
+      ctx.fillStyle = pulseGlow;
+      ctx.beginPath();
+      ctx.arc(px, py, 18, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Hanging mine lanterns with warm flicker
     for (const l of lanterns) {
@@ -746,7 +876,38 @@
       ctx.fill();
     }
 
-    // Ceiling rock overhang + embedded cobalt crystal clusters
+    // Blinking warning beacon lights
+    for (const w of warningLights) {
+      const blink = 0.5 + 0.5 * Math.sin(elapsedTime * 4.5 + w.phase);
+      const radius = 16 + blink * 34;
+      const wg = ctx.createRadialGradient(w.x, w.y, 2, w.x, w.y, radius);
+      const rgb = w.color === "#ff5a36" ? "255, 90, 54" : "255, 170, 43";
+      wg.addColorStop(0, `rgba(${rgb}, ${0.72 * blink})`);
+      wg.addColorStop(0.5, `rgba(${rgb}, ${0.18 * blink})`);
+      wg.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.fillStyle = wg;
+      ctx.beginPath();
+      ctx.arc(w.x, w.y, radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#1f2e42";
+      ctx.fillRect(w.x - 6, w.y - 5, 12, 10);
+      ctx.fillStyle = blink > 0.45 ? w.color : "#3b2323";
+      ctx.beginPath();
+      ctx.arc(w.x, w.y, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Generator machinery (left lower deck) + exhaust steam
+    for (const s of steamPuffs) {
+      ctx.fillStyle = `rgba(175, 205, 235, ${Math.max(0, s.alpha)})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    drawGeneratorMachinery();
+
+    // Ceiling rock overhang + embedded glowing cobalt crystal clusters
     ctx.fillStyle = "#070f1d";
     ctx.beginPath();
     ctx.moveTo(0, 0);
@@ -763,10 +924,11 @@
 
     for (const c of ceilingCrystals) {
       for (const s of c.shards) {
+        const pulse = 0.8 + Math.sin(elapsedTime * 2.2 + s.phase) * 0.2;
         ctx.save();
         ctx.translate(c.x + s.ox, c.y);
         ctx.rotate(s.tilt);
-        ctx.fillStyle = `rgba(48, 158, 255, ${0.42 * s.bright})`;
+        ctx.fillStyle = `rgba(48, 158, 255, ${0.46 * s.bright * pulse})`;
         ctx.beginPath();
         ctx.moveTo(-s.w * 0.5, 0);
         ctx.lineTo(0, s.len);
@@ -774,7 +936,7 @@
         ctx.closePath();
         ctx.fill();
 
-        ctx.fillStyle = `rgba(170, 224, 255, ${0.35 * s.bright})`;
+        ctx.fillStyle = `rgba(175, 228, 255, ${0.4 * s.bright * pulse})`;
         ctx.beginPath();
         ctx.moveTo(-s.w * 0.15, 0);
         ctx.lineTo(0, s.len * 0.85);
@@ -785,21 +947,37 @@
       }
     }
 
-    // Mine floor & subtle rail tracks
-    const floorY = LOGICAL_HEIGHT - 64;
-    ctx.fillStyle = "#08101d";
-    ctx.fillRect(0, floorY, LOGICAL_WIDTH, 64);
+    // Side & floor glowing cobalt ore veins
+    for (const vein of sideCrystals) {
+      for (const s of vein.shards) {
+        const pulse = 0.78 + Math.sin(elapsedTime * 2.5 + s.phase) * 0.22;
+        ctx.save();
+        ctx.translate(vein.x + s.ox, vein.y + s.oy);
+        ctx.rotate(s.angle);
+        ctx.shadowColor = "rgba(56, 163, 255, 0.55)";
+        ctx.shadowBlur = 12 * pulse;
+        ctx.fillStyle = `rgba(46, 162, 255, ${0.65 * pulse})`;
+        ctx.beginPath();
+        ctx.moveTo(0, -s.w * 0.45);
+        ctx.lineTo(s.len, 0);
+        ctx.lineTo(0, s.w * 0.45);
+        ctx.closePath();
+        ctx.fill();
 
-    // Rail ties
-    ctx.fillStyle = "#172438";
-    for (let x = 20; x < LOGICAL_WIDTH; x += 48) {
-      ctx.fillRect(x, floorY + 18, 22, 8);
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = `rgba(205, 238, 255, ${0.55 * pulse})`;
+        ctx.beginPath();
+        ctx.moveTo(0, -s.w * 0.16);
+        ctx.lineTo(s.len * 0.75, 0);
+        ctx.lineTo(0, s.w * 0.16);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
     }
-    // Rail lines
-    ctx.fillStyle = "#2b4263";
-    ctx.fillRect(0, floorY + 14, LOGICAL_WIDTH, 4);
-    ctx.fillStyle = "#3f6291";
-    ctx.fillRect(0, floorY + 26, LOGICAL_WIDTH, 3);
+
+    // Metal grated platform floor with hazard striping & rail tracks
+    drawMetalPlatform();
 
     // Ambient floating dust motes
     for (const d of dustMotes) {
@@ -825,6 +1003,131 @@
     vig.addColorStop(1, "rgba(2,6,14,0.58)");
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+  }
+
+  function drawGeneratorMachinery() {
+    ctx.save();
+    // Left generator turbine unit
+    const gx = 72;
+    const gy = 540;
+
+    // Exhaust pipe
+    ctx.fillStyle = "#1a283b";
+    ctx.fillRect(gx + 34, gy - 44, 18, 48);
+    ctx.fillStyle = "#2b405c";
+    ctx.fillRect(gx + 30, gy - 48, 26, 6);
+
+    // Main housing
+    ctx.fillStyle = "#142032";
+    ctx.strokeStyle = "#2a415e";
+    ctx.lineWidth = 2;
+    ctx.fillRect(gx, gy, 118, 116);
+    ctx.strokeRect(gx, gy, 118, 116);
+
+    // Top bevel
+    ctx.fillStyle = "#22344d";
+    ctx.fillRect(gx, gy, 118, 10);
+
+    // Glowing cobalt reactor window
+    const corePulse = 0.78 + Math.sin(elapsedTime * 3.2) * 0.22;
+    ctx.fillStyle = `rgba(56, 163, 255, ${0.32 * corePulse})`;
+    ctx.fillRect(gx + 18, gy + 24, 42, 46);
+    ctx.fillStyle = `rgba(120, 212, 255, ${0.65 * corePulse})`;
+    ctx.fillRect(gx + 26, gy + 32, 26, 30);
+
+    // Spinning flywheel/coil on right side of generator
+    const fx = gx + 88;
+    const fy = gy + 48;
+    ctx.save();
+    ctx.translate(fx, fy);
+    ctx.rotate(elapsedTime * 2.4);
+    ctx.strokeStyle = "#3f5f8a";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * 18, Math.sin(a) * 18);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Right secondary transformer box
+    const tx = 1076;
+    const ty = 556;
+    ctx.fillStyle = "#121e2f";
+    ctx.strokeStyle = "#2a415e";
+    ctx.fillRect(tx, ty, 84, 100);
+    ctx.strokeRect(tx, ty, 84, 100);
+    ctx.fillStyle = "#23354f";
+    ctx.fillRect(tx, ty, 84, 9);
+    // Indicator bars
+    for (let i = 0; i < 3; i++) {
+      const on = Math.sin(elapsedTime * 3.5 + i * 1.1) > -0.2;
+      ctx.fillStyle = on ? "#38a3ff" : "#1c2d42";
+      ctx.fillRect(tx + 14 + i * 20, ty + 24, 12, 26);
+    }
+    // Cooling vents
+    ctx.fillStyle = "#0a111c";
+    for (let vy = ty + 62; vy < ty + 90; vy += 7) {
+      ctx.fillRect(tx + 12, vy, 60, 4);
+    }
+    ctx.restore();
+  }
+
+  function drawMetalPlatform() {
+    const floorY = LOGICAL_HEIGHT - 64;
+
+    // Under-platform support deck
+    ctx.fillStyle = "#070e1a";
+    ctx.fillRect(0, floorY, LOGICAL_WIDTH, 64);
+
+    // Metallic girder top strip
+    ctx.fillStyle = "#18263b";
+    ctx.fillRect(0, floorY, LOGICAL_WIDTH, 14);
+    ctx.fillStyle = "#2e4666";
+    ctx.fillRect(0, floorY, LOGICAL_WIDTH, 2);
+
+    // Diagonal hazard striping on left & right platform edges
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, floorY + 2, 230, 8);
+    ctx.rect(LOGICAL_WIDTH - 230, floorY + 2, 230, 8);
+    ctx.clip();
+    ctx.fillStyle = "#c98b1e";
+    for (let x = -20; x < LOGICAL_WIDTH + 20; x += 22) {
+      ctx.beginPath();
+      ctx.moveTo(x, floorY + 10);
+      ctx.lineTo(x + 10, floorY + 2);
+      ctx.lineTo(x + 18, floorY + 2);
+      ctx.lineTo(x + 8, floorY + 10);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Rivets along platform edge
+    ctx.fillStyle = "#415e82";
+    for (let x = 246; x < LOGICAL_WIDTH - 240; x += 36) {
+      ctx.beginPath();
+      ctx.arc(x, floorY + 7, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Rail ties
+    ctx.fillStyle = "#172438";
+    for (let x = 20; x < LOGICAL_WIDTH; x += 48) {
+      ctx.fillRect(x, floorY + 22, 22, 8);
+    }
+    // Rail lines
+    ctx.fillStyle = "#2b4263";
+    ctx.fillRect(0, floorY + 18, LOGICAL_WIDTH, 4);
+    ctx.fillStyle = "#3f6291";
+    ctx.fillRect(0, floorY + 30, LOGICAL_WIDTH, 3);
   }
 
   function drawOre(o) {
