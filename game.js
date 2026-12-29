@@ -32,6 +32,56 @@
     GAMEOVER: "gameover",
   };
 
+  // Two-node cobalt alloy commutator with two brush contact switches
+  const commutator = {
+    cx: LOGICAL_WIDTH * 0.5,
+    cy: 596,
+    radius: 44,
+    rotorAngle: 0,
+    leftSwitch: {
+      id: "A",
+      keyLabel: "A",
+      x: LOGICAL_WIDTH * 0.5 - 150,
+      y: 596,
+      w: 112,
+      h: 58,
+      on: true,
+      armProgress: 1, // 1 = engaged/ON, 0 = disengaged/OFF
+    },
+    rightSwitch: {
+      id: "B",
+      keyLabel: "D",
+      x: LOGICAL_WIDTH * 0.5 + 150,
+      y: 596,
+      w: 112,
+      h: 58,
+      on: false,
+      armProgress: 0,
+    },
+  };
+
+  function flipSwitch(sw) {
+    sw.on = !sw.on;
+    const sparkX = sw.id === "A" ? commutator.cx - commutator.radius : commutator.cx + commutator.radius;
+    const sparkColor = sw.on ? COLORS.cobalt : "#ff6b6b";
+    spawnBurst(sparkX, commutator.cy, sparkColor, 10, 110);
+    // Sync player polarity when only one switch is active
+    if (commutator.leftSwitch.on && !commutator.rightSwitch.on) {
+      player.polarity = POLARITY.COBALT;
+    } else if (!commutator.leftSwitch.on && commutator.rightSwitch.on) {
+      player.polarity = POLARITY.AMBER;
+    }
+  }
+
+  function hitTestSwitch(sw, px, py) {
+    return (
+      px >= sw.x - sw.w * 0.5 &&
+      px <= sw.x + sw.w * 0.5 &&
+      py >= sw.y - sw.h * 0.5 &&
+      py <= sw.y + sw.h * 0.5
+    );
+  }
+
   let gameState = STATE.TITLE;
   let lastTime = 0;
   let elapsedTime = 0;
@@ -420,6 +470,13 @@
 
     if (gameState === STATE.PLAYING && (code === "Space" || code === "KeyE" || code === "ShiftLeft" || code === "ShiftRight")) {
       togglePolarity();
+      return;
+    }
+
+    if (code === "KeyA" && !e.repeat) {
+      flipSwitch(commutator.leftSwitch);
+    } else if (code === "KeyD" && !e.repeat) {
+      flipSwitch(commutator.rightSwitch);
     }
   });
 
@@ -443,6 +500,18 @@
     const pos = toCanvasCoords(e.clientX, e.clientY);
     mouse.x = pos.x;
     mouse.y = pos.y;
+
+    // Allow clicking brush contact switches directly
+    if (e.button === 0) {
+      if (hitTestSwitch(commutator.leftSwitch, pos.x, pos.y)) {
+        flipSwitch(commutator.leftSwitch);
+        return;
+      }
+      if (hitTestSwitch(commutator.rightSwitch, pos.x, pos.y)) {
+        flipSwitch(commutator.rightSwitch);
+        return;
+      }
+    }
 
     if (gameState === STATE.TITLE || gameState === STATE.GAMEOVER) {
       resetGame();
@@ -509,6 +578,14 @@
     if (shakeTimer > 0) {
       shakeTimer = Math.max(0, shakeTimer - dt);
     }
+
+    // Animate commutator brush arms and rotor
+    const ls = commutator.leftSwitch;
+    const rs = commutator.rightSwitch;
+    ls.armProgress += ((ls.on ? 1 : 0) - ls.armProgress) * Math.min(1, dt * 14);
+    rs.armProgress += ((rs.on ? 1 : 0) - rs.armProgress) * Math.min(1, dt * 14);
+    const activeCount = (ls.on ? 1 : 0) + (rs.on ? 1 : 0);
+    commutator.rotorAngle += dt * (activeCount === 2 ? 3.2 : activeCount === 1 ? 1.6 : 0.15);
 
     if (gameState !== STATE.PLAYING) {
       return;
@@ -979,6 +1056,9 @@
     // Metal grated platform floor with hazard striping & rail tracks
     drawMetalPlatform();
 
+    // Interactive two-node cobalt alloy commutator & brush switches
+    drawCommutatorAssembly();
+
     // Ambient floating dust motes
     for (const d of dustMotes) {
       ctx.fillStyle =
@@ -1128,6 +1208,187 @@
     ctx.fillRect(0, floorY + 18, LOGICAL_WIDTH, 4);
     ctx.fillStyle = "#3f6291";
     ctx.fillRect(0, floorY + 30, LOGICAL_WIDTH, 3);
+  }
+
+  function drawCommutatorAssembly() {
+    const { cx, cy, radius, leftSwitch: ls, rightSwitch: rs } = commutator;
+
+    ctx.save();
+
+    // Pedestal base connecting commutator to metal platform
+    ctx.fillStyle = "#101b2c";
+    ctx.strokeStyle = "#2b4263";
+    ctx.lineWidth = 2;
+    ctx.fillRect(cx - 216, cy - 36, 432, 74);
+    ctx.strokeRect(cx - 216, cy - 36, 432, 74);
+
+    // Subtle brushed top highlight
+    ctx.fillStyle = "#1c2d45";
+    ctx.fillRect(cx - 215, cy - 35, 430, 5);
+
+    // Connecting conductor rails from switches to commutator ring
+    const drawConductor = (x1, x2, active, color) => {
+      ctx.strokeStyle = active ? color : "#203047";
+      ctx.lineWidth = active ? 5 : 4;
+      if (active) {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 12;
+      }
+      ctx.beginPath();
+      ctx.moveTo(x1, cy);
+      ctx.lineTo(x2, cy);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    };
+    drawConductor(ls.x + ls.w * 0.5, cx - radius - 10, ls.on, COLORS.cobalt);
+    drawConductor(rs.x - rs.w * 0.5, cx + radius + 10, rs.on, COLORS.amber);
+
+    // Central two-node cobalt alloy commutator ring
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Outer casing
+    ctx.fillStyle = "#0b1320";
+    ctx.strokeStyle = "#2e4666";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius + 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Rotating two-node alloy segments
+    ctx.save();
+    ctx.rotate(commutator.rotorAngle);
+
+    // Node A (Cobalt Alloy arc)
+    ctx.strokeStyle = ls.on ? "#4fb2ff" : "#3a5270";
+    ctx.lineWidth = 13;
+    if (ls.on) {
+      ctx.shadowColor = COLORS.cobaltGlow;
+      ctx.shadowBlur = 16;
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 6, Math.PI * 0.58, Math.PI * 1.42);
+    ctx.stroke();
+
+    // Node B (Cobalt-Amber Alloy arc)
+    ctx.strokeStyle = rs.on ? "#ffbc59" : "#4b5568";
+    if (rs.on) {
+      ctx.shadowColor = COLORS.amberGlow;
+      ctx.shadowBlur = 16;
+    } else {
+      ctx.shadowBlur = 0;
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, radius - 6, -Math.PI * 0.42, Math.PI * 0.42);
+    ctx.stroke();
+
+    // Insulator seam notches
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#09101c";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, -radius - 2);
+    ctx.lineTo(0, -radius + 16);
+    ctx.moveTo(0, radius - 16);
+    ctx.lineTo(0, radius + 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Center axle hub
+    const bothOn = ls.on && rs.on;
+    ctx.fillStyle = bothOn ? "#d8f0ff" : "#22344d";
+    ctx.strokeStyle = bothOn ? COLORS.cobalt : "#415e82";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Brush contact arms
+    const drawBrushArm = (side, sw, color) => {
+      const tipX =
+        side === "left"
+          ? cx - radius - 18 + sw.armProgress * 18
+          : cx + radius + 18 - sw.armProgress * 18;
+      const baseX = side === "left" ? cx - radius - 34 : cx + radius + 34;
+
+      ctx.strokeStyle = "#5c7596";
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(baseX, cy);
+      ctx.lineTo(tipX, cy);
+      ctx.stroke();
+
+      // Carbon brush tip
+      ctx.fillStyle = sw.on ? color : "#3a4a60";
+      if (sw.on) {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 12;
+      }
+      ctx.fillRect(tipX - 5, cy - 8, 10, 16);
+      ctx.shadowBlur = 0;
+
+      // Contact spark flicker when ON
+      if (sw.on && Math.sin(elapsedTime * 36 + (side === "left" ? 0 : 2)) > 0.25) {
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(
+          side === "left" ? tipX + 5 : tipX - 5,
+          cy + (Math.random() - 0.5) * 6,
+          2.6,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+    };
+
+    drawBrushArm("left", ls, COLORS.cobalt);
+    drawBrushArm("right", rs, COLORS.amber);
+
+    // Clickable Brush Contact Switch housings with clear ON / OFF state
+    const drawSwitchBox = (sw, activeColor) => {
+      const x = sw.x - sw.w * 0.5;
+      const y = sw.y - sw.h * 0.5;
+      const hovered = mouse.inside && hitTestSwitch(sw, mouse.x, mouse.y);
+
+      ctx.fillStyle = sw.on ? "rgba(22, 46, 72, 0.96)" : "rgba(18, 22, 32, 0.96)";
+      ctx.strokeStyle = sw.on ? activeColor : hovered ? "#7b93b3" : "#3a4e6b";
+      ctx.lineWidth = sw.on ? 2.6 : 2;
+      ctx.fillRect(x, y, sw.w, sw.h);
+      ctx.strokeRect(x, y, sw.w, sw.h);
+
+      // Status LED dot
+      ctx.fillStyle = sw.on ? "#4dff9e" : "#ff4f5e";
+      if (sw.on) {
+        ctx.shadowColor = "#4dff9e";
+        ctx.shadowBlur = 10;
+      }
+      ctx.beginPath();
+      ctx.arc(x + 18, y + 19, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // Clear ON / OFF label
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.font = "800 18px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = sw.on ? "#e8fff3" : "#9aa8bd";
+      ctx.fillText(sw.on ? "ON" : "OFF", x + 32, y + 19);
+
+      // Brush ID & key hint
+      ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = sw.on ? activeColor : "#6e829e";
+      ctx.fillText(`BRUSH ${sw.id}  [${sw.keyLabel}]`, x + 12, y + 43);
+    };
+
+    drawSwitchBox(ls, COLORS.cobalt);
+    drawSwitchBox(rs, COLORS.amber);
+
+    ctx.restore();
   }
 
   function drawOre(o) {
