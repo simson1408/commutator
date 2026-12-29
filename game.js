@@ -44,11 +44,15 @@
     radius: 44,
     rotorAngle: 0,
     rotorSpeed: 0,
+    rotorInertia: 2.6,      // rotational inertia (kg·m² equivalent)
+    rotorDrag: 0.9,         // viscous deceleration coefficient
+    rotorAccelRate: 0,      // current angular acceleration (rad/s²)
     motorAngle: 0,
     motorSpeed: 0,
     sourceVoltage: 24.0,
     voltage: 24.0,
     current: 0.0,
+    power: 0.0,             // electrical power P = V * I (watts)
     circuitClosed: false,
     leftSwitch: {
       id: "A",
@@ -619,12 +623,26 @@
     if (!commutator.circuitClosed && commutator.current < 0.05) commutator.current = 0;
     if (!commutator.circuitClosed && commutator.voltage < 0.05) commutator.voltage = 0;
 
-    // Spin rotor & motor when closed; smoothly stop when circuit breaks
-    const targetSpeed = commutator.circuitClosed ? 4.2 : 0;
-    commutator.rotorSpeed += (targetSpeed - commutator.rotorSpeed) * Math.min(1, dt * 4.5);
-    commutator.motorSpeed += (targetSpeed * 1.35 - commutator.motorSpeed) * Math.min(1, dt * 3.8);
-    if (!commutator.circuitClosed && commutator.rotorSpeed < 0.02) commutator.rotorSpeed = 0;
-    if (!commutator.circuitClosed && commutator.motorSpeed < 0.02) commutator.motorSpeed = 0;
+    // Spin rotor & motor using electrical power (P = V * I), acceleration, deceleration & inertia
+    commutator.power = commutator.voltage * commutator.current;
+    const driveTorque = commutator.power * 0.095; // torque proportional to electrical power
+    const dragTorque =
+      commutator.rotorSpeed * commutator.rotorDrag +
+      (commutator.rotorSpeed > 0 ? 0.35 : 0); // viscous + static bearing friction
+    commutator.rotorAccelRate = (driveTorque - dragTorque) / commutator.rotorInertia;
+    commutator.rotorSpeed += commutator.rotorAccelRate * dt;
+    if (commutator.rotorSpeed < 0.01 && !commutator.circuitClosed) {
+      commutator.rotorSpeed = 0;
+      commutator.rotorAccelRate = 0;
+    }
+
+    // Motor rotor follows commutator speed with slight inertia lag
+    const motorTarget = commutator.rotorSpeed * 1.25;
+    commutator.motorSpeed += (motorTarget - commutator.motorSpeed) * Math.min(1, dt * 2.2);
+    if (!commutator.circuitClosed && commutator.motorSpeed < 0.01) {
+      commutator.motorSpeed = 0;
+    }
+
     commutator.rotorAngle += commutator.rotorSpeed * dt;
     commutator.motorAngle += commutator.motorSpeed * dt;
 
@@ -1555,19 +1573,20 @@
     ctx.fill();
     ctx.restore();
 
-    // Live Voltage & Current readout above the commutator
+    // Live Voltage, Current, Power & Rotor Speed readout above the commutator
     const meterY = cy - 66;
+    const rpm = Math.round((commutator.rotorSpeed * 60) / (Math.PI * 2));
     ctx.fillStyle = "rgba(10, 19, 32, 0.9)";
     ctx.strokeStyle = closed ? "rgba(77, 255, 158, 0.7)" : "rgba(255, 90, 95, 0.6)";
     ctx.lineWidth = 1.6;
-    ctx.fillRect(cx - 128, meterY - 14, 256, 28);
-    ctx.strokeRect(cx - 128, meterY - 14, 256, 28);
+    ctx.fillRect(cx - 210, meterY - 14, 420, 28);
+    ctx.strokeRect(cx - 210, meterY - 14, 420, 28);
 
     ctx.textAlign = "center";
     ctx.font = "700 13px 'Segoe UI', system-ui, sans-serif";
     ctx.fillStyle = closed ? "#7dffbb" : "#ff8b94";
     ctx.fillText(
-      `V: ${commutator.voltage.toFixed(1)}V   |   I: ${commutator.current.toFixed(1)}A   |   ${closed ? "CLOSED" : "OPEN"}`,
+      `V: ${commutator.voltage.toFixed(1)}V  |  I: ${commutator.current.toFixed(1)}A  |  P: ${commutator.power.toFixed(0)}W  |  ROTOR: ${rpm} RPM  |  ${closed ? "CLOSED" : "OPEN"}`,
       cx,
       meterY
     );
