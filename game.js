@@ -33,9 +33,45 @@
     GAMEOVER: "gameover",
   };
 
-  // Level 1 objective: maintain direct current for 300 seconds
-  const DC_GOAL_SECONDS = 300;
+  // Level progression: Level 1 = 300s DC, Level 2 = 45s DC (advanced)
+  let currentLevel = 1;
+  let dcGoalSeconds = 300;
   let dcTime = 0;
+
+  function configureLevel(level) {
+    currentLevel = level;
+    if (level === 2) {
+      dcGoalSeconds = 45;
+      commutator.sourceVoltage = 32.0;
+      commutator.empInterval = 10.0;
+      commutator.empCountdown = 10.0;
+      commutator.syncWindowHalf = 0.30; // tighter timing window
+      commutator.rotorInertia = 1.9;    // snappier, faster rotor response
+      commutator.rotorDrag = 0.65;
+    } else {
+      dcGoalSeconds = 300;
+      commutator.sourceVoltage = 24.0;
+      commutator.empInterval = 15.0;
+      commutator.empCountdown = 15.0;
+      commutator.syncWindowHalf = 0.42;
+      commutator.rotorInertia = 2.6;
+      commutator.rotorDrag = 0.9;
+    }
+    commutator.empLockTimer = 0;
+    commutator.lockedSwitchId = null;
+    commutator.empFlash = 0;
+    commutator.stress = 0;
+    commutator.heat = 25;
+    commutator.overload = false;
+    commutator.shutdown = false;
+    commutator.syncHits = 0;
+    commutator.syncAttempts = 0;
+    commutator.rotorSpeed = 0;
+    commutator.motorSpeed = 0;
+    commutator.leftSwitch.on = true;
+    commutator.rightSwitch.on = false;
+    commutator.lastUsedSwitchId = "A";
+  }
 
   // Two-node cobalt alloy commutator with two brush contact switches
   const commutator = {
@@ -363,6 +399,7 @@
     dcTime = 0;
     oreSpawnTimer = 0.6;
     hazardSpawnTimer = 1.8;
+    configureLevel(currentLevel);
 
     bolts = [];
     ores = [];
@@ -539,6 +576,21 @@
     keys.add(code);
 
     if (gameState === STATE.TITLE && (code === "Enter" || code === "Space")) {
+      currentLevel = 1;
+      resetGame();
+      gameState = STATE.PLAYING;
+      return;
+    }
+
+    if ((gameState === STATE.TITLE || gameState === STATE.GAMEOVER || gameState === STATE.WIN) && code === "Digit2") {
+      currentLevel = 2;
+      resetGame();
+      gameState = STATE.PLAYING;
+      return;
+    }
+
+    if ((gameState === STATE.TITLE || gameState === STATE.GAMEOVER || gameState === STATE.WIN) && code === "Digit1") {
+      currentLevel = 1;
       resetGame();
       gameState = STATE.PLAYING;
       return;
@@ -551,6 +603,9 @@
     }
 
     if (gameState === STATE.WIN && (code === "Enter" || code === "Space" || code === "KeyR")) {
+      if (code !== "KeyR" && currentLevel === 1) {
+        currentLevel = 2;
+      }
       resetGame();
       gameState = STATE.PLAYING;
       return;
@@ -725,9 +780,11 @@
 
     if (gameState === STATE.PLAYING) {
       if (commutator.circuitClosed) {
-        // Sustained closed-circuit load slowly builds stress & generator heat
-        commutator.stress = Math.min(100, commutator.stress + 2.8 * dt);
-        commutator.heat = Math.min(100, commutator.heat + 2.1 * dt);
+        // Sustained closed-circuit load builds stress & heat (faster in Level 2)
+        const stressRate = currentLevel === 2 ? 5.2 : 2.8;
+        const heatRate = currentLevel === 2 ? 4.0 : 2.1;
+        commutator.stress = Math.min(100, commutator.stress + stressRate * dt);
+        commutator.heat = Math.min(100, commutator.heat + heatRate * dt);
         commutator.overload = commutator.stress >= 72 || commutator.heat >= 78;
 
         // Occasional electrical sparks when stressed or overheating
@@ -812,11 +869,11 @@
     commutator.rotorAngle += commutator.rotorSpeed * dt;
     commutator.motorAngle += commutator.motorSpeed * dt;
 
-    // Level 1 win progress: accumulate DC time while circuit is closed
+    // Level win progress: accumulate DC time while circuit is closed
     if (gameState === STATE.PLAYING && commutator.circuitClosed) {
       dcTime += dt;
-      if (dcTime >= DC_GOAL_SECONDS) {
-        dcTime = DC_GOAL_SECONDS;
+      if (dcTime >= dcGoalSeconds) {
+        dcTime = dcGoalSeconds;
         gameState = STATE.WIN;
       }
     }
@@ -2062,12 +2119,12 @@
     ctx.fillStyle = COLORS.muted;
     ctx.fillText(`WAVE ${wave}`, LOGICAL_WIDTH - 28, 30);
 
-    // Level 1 DC Progress Bar (center top, below score)
+    // Level DC Progress Bar (center top, below score)
     const barW = 300;
     const barH = 12;
     const barX = LOGICAL_WIDTH * 0.5 - barW * 0.5;
     const barY = 66;
-    const ratio = Math.min(1, dcTime / DC_GOAL_SECONDS);
+    const ratio = Math.min(1, dcTime / dcGoalSeconds);
 
     ctx.fillStyle = "rgba(8, 16, 28, 0.86)";
     ctx.strokeStyle = commutator.circuitClosed ? "rgba(77, 255, 158, 0.7)" : "rgba(142, 168, 199, 0.4)";
@@ -2084,7 +2141,7 @@
     ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
     ctx.fillStyle = commutator.circuitClosed ? "#a8ffd1" : "#9db6d4";
     ctx.fillText(
-      `LVL 1 DC: ${Math.floor(dcTime)} / ${DC_GOAL_SECONDS}s  (${Math.floor(ratio * 100)}%)`,
+      `LVL ${currentLevel} DC: ${Math.floor(dcTime)} / ${dcGoalSeconds}s  (${Math.floor(ratio * 100)}%)`,
       LOGICAL_WIDTH * 0.5,
       barY + 24
     );
@@ -2189,22 +2246,24 @@
     if (gameState === STATE.TITLE) {
       drawOverlay(
         "COBALT COMMUTATOR",
-        "Level 1: Keep BOTH Brush Switches ON to maintain Direct Current for 300s.",
-        "CLICK OR PRESS ENTER TO START"
+        "Lvl 1: 300s DC  •  Lvl 2: 45s DC (Faster Rotors, EMP & Overload)",
+        "ENTER / CLICK: START LVL 1   •   PRESS 2: START LVL 2"
       );
     } else if (gameState === STATE.PAUSED) {
-      drawOverlay("PAUSED", "Take a breather in the cavern.", "CLICK OR PRESS P / ESC TO RESUME  •  R TO RESTART");
+      drawOverlay("PAUSED", `Level ${currentLevel} — Take a breather in the cavern.`, "CLICK OR P / ESC: RESUME  •  R: RESTART");
     } else if (gameState === STATE.WIN) {
       drawOverlay(
-        "LEVEL 1 COMPLETE",
-        `Direct Current maintained for 300s!   •   Score: ${score}   •   Best: ${bestScore}`,
-        "PRESS R, ENTER, OR CLICK TO PLAY AGAIN"
+        `LEVEL ${currentLevel} COMPLETE`,
+        `Direct Current maintained for ${dcGoalSeconds}s!   •   Score: ${score}   •   Best: ${bestScore}`,
+        currentLevel === 1
+          ? "ENTER: NEXT LEVEL (LVL 2)   •   R: REPLAY LVL 1"
+          : "R / ENTER: REPLAY LVL 2   •   1: PLAY LVL 1"
       );
     } else if (gameState === STATE.GAMEOVER) {
       drawOverlay(
         "HULL BREACHED",
-        `DC Time: ${Math.floor(dcTime)} / ${DC_GOAL_SECONDS}s   •   Score: ${score}   •   Best: ${bestScore}`,
-        "PRESS R, ENTER, OR CLICK TO RESTART"
+        `Level ${currentLevel} DC: ${Math.floor(dcTime)} / ${dcGoalSeconds}s   •   Score: ${score}   •   Best: ${bestScore}`,
+        "R / ENTER: RESTART   •   1: LVL 1   •   2: LVL 2"
       );
     }
 
