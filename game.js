@@ -29,8 +29,13 @@
     TITLE: "title",
     PLAYING: "playing",
     PAUSED: "paused",
+    WIN: "win",
     GAMEOVER: "gameover",
   };
+
+  // Level 1 objective: maintain direct current for 300 seconds
+  const DC_GOAL_SECONDS = 300;
+  let dcTime = 0;
 
   // Two-node cobalt alloy commutator with two brush contact switches
   const commutator = {
@@ -277,6 +282,7 @@
     combo = 1;
     comboTimer = 0;
     wave = 1;
+    dcTime = 0;
     oreSpawnTimer = 0.6;
     hazardSpawnTimer = 1.8;
 
@@ -466,6 +472,18 @@
       return;
     }
 
+    if (gameState === STATE.WIN && (code === "Enter" || code === "Space" || code === "KeyR")) {
+      resetGame();
+      gameState = STATE.PLAYING;
+      return;
+    }
+
+    if (code === "KeyR" && (gameState === STATE.PLAYING || gameState === STATE.PAUSED)) {
+      resetGame();
+      gameState = STATE.PLAYING;
+      return;
+    }
+
     if (code === "KeyP" || code === "Escape") {
       if (gameState === STATE.PLAYING) {
         gameState = STATE.PAUSED;
@@ -520,7 +538,7 @@
       }
     }
 
-    if (gameState === STATE.TITLE || gameState === STATE.GAMEOVER) {
+    if (gameState === STATE.TITLE || gameState === STATE.GAMEOVER || gameState === STATE.WIN) {
       resetGame();
       gameState = STATE.PLAYING;
       return;
@@ -609,6 +627,15 @@
     if (!commutator.circuitClosed && commutator.motorSpeed < 0.02) commutator.motorSpeed = 0;
     commutator.rotorAngle += commutator.rotorSpeed * dt;
     commutator.motorAngle += commutator.motorSpeed * dt;
+
+    // Level 1 win progress: accumulate DC time while circuit is closed
+    if (gameState === STATE.PLAYING && commutator.circuitClosed) {
+      dcTime += dt;
+      if (dcTime >= DC_GOAL_SECONDS) {
+        dcTime = DC_GOAL_SECONDS;
+        gameState = STATE.WIN;
+      }
+    }
 
     if (gameState !== STATE.PLAYING) {
       return;
@@ -1737,6 +1764,44 @@
 
     ctx.fillStyle = COLORS.muted;
     ctx.fillText(`WAVE ${wave}`, LOGICAL_WIDTH - 28, 30);
+
+    // Level 1 DC Progress Bar (center top, below score)
+    const barW = 300;
+    const barH = 12;
+    const barX = LOGICAL_WIDTH * 0.5 - barW * 0.5;
+    const barY = 66;
+    const ratio = Math.min(1, dcTime / DC_GOAL_SECONDS);
+
+    ctx.fillStyle = "rgba(8, 16, 28, 0.86)";
+    ctx.strokeStyle = commutator.circuitClosed ? "rgba(77, 255, 158, 0.7)" : "rgba(142, 168, 199, 0.4)";
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(barX, barY, barW, barH);
+    ctx.strokeRect(barX, barY, barW, barH);
+
+    if (ratio > 0) {
+      ctx.fillStyle = commutator.circuitClosed ? "#4dff9e" : "#38a3ff";
+      ctx.fillRect(barX + 1, barY + 1, (barW - 2) * ratio, barH - 2);
+    }
+
+    ctx.textAlign = "center";
+    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = commutator.circuitClosed ? "#a8ffd1" : "#9db6d4";
+    ctx.fillText(
+      `LVL 1 DC: ${Math.floor(dcTime)} / ${DC_GOAL_SECONDS}s  (${Math.floor(ratio * 100)}%)`,
+      LOGICAL_WIDTH * 0.5,
+      barY + 24
+    );
+
+    // Tutorial instruction strip when circuit is open
+    if (gameState === STATE.PLAYING && !commutator.circuitClosed) {
+      ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "#ffd180";
+      ctx.fillText(
+        "TIP: Flip BOTH BRUSH A [A] and BRUSH B [D] ON to maintain Direct Current • [R] Restart",
+        LOGICAL_WIDTH * 0.5,
+        112
+      );
+    }
     ctx.restore();
   }
 
@@ -1827,16 +1892,22 @@
     if (gameState === STATE.TITLE) {
       drawOverlay(
         "COBALT COMMUTATOR",
-        "Match polarity to harvest deep-mine ore and blast unstable slag.",
+        "Level 1: Keep BOTH Brush Switches ON to maintain Direct Current for 300s.",
         "CLICK OR PRESS ENTER TO START"
       );
     } else if (gameState === STATE.PAUSED) {
-      drawOverlay("PAUSED", "Take a breather in the cavern.", "CLICK OR PRESS P / ESC TO RESUME");
+      drawOverlay("PAUSED", "Take a breather in the cavern.", "CLICK OR PRESS P / ESC TO RESUME  •  R TO RESTART");
+    } else if (gameState === STATE.WIN) {
+      drawOverlay(
+        "LEVEL 1 COMPLETE",
+        `Direct Current maintained for 300s!   •   Score: ${score}   •   Best: ${bestScore}`,
+        "PRESS R, ENTER, OR CLICK TO PLAY AGAIN"
+      );
     } else if (gameState === STATE.GAMEOVER) {
       drawOverlay(
         "HULL BREACHED",
-        `Score: ${score}   •   Best: ${bestScore}   •   Wave: ${wave}`,
-        "CLICK OR PRESS ENTER TO PLAY AGAIN"
+        `DC Time: ${Math.floor(dcTime)} / ${DC_GOAL_SECONDS}s   •   Score: ${score}   •   Best: ${bestScore}`,
+        "PRESS R, ENTER, OR CLICK TO RESTART"
       );
     }
 
