@@ -390,9 +390,9 @@
     // Glowing magnetic ore deposits with influence areas & orbiting flux particles
     magneticDeposits.length = 0;
     const depositSpecs = [
-      { x: 255, y: 270, radius: 22, fieldRadius: 128, polarity: POLARITY.COBALT },
-      { x: 1020, y: 295, radius: 24, fieldRadius: 138, polarity: POLARITY.AMBER },
-      { x: 640, y: 215, radius: 20, fieldRadius: 116, polarity: POLARITY.COBALT },
+      { x: 255, y: 270, vx: 52, vy: 28, radius: 22, fieldRadius: 128, polarity: POLARITY.COBALT },
+      { x: 1020, y: 295, vx: -46, vy: 32, radius: 24, fieldRadius: 138, polarity: POLARITY.AMBER },
+      { x: 640, y: 215, vx: 38, vy: -26, radius: 20, fieldRadius: 116, polarity: POLARITY.COBALT },
     ];
     for (const spec of depositSpecs) {
       const orbiters = [];
@@ -407,6 +407,8 @@
       magneticDeposits.push({
         ...spec,
         phase: Math.random() * Math.PI * 2,
+        warning: false,
+        tremorRing: 0,
         orbiters,
       });
     }
@@ -763,10 +765,69 @@
       }
     }
 
-    // Orbiting flux particles around magnetic ore deposits
-    for (const dep of magneticDeposits) {
+    // Smooth movement, wall bounce, tremors & orbiting flux particles for magnetic ore deposits
+    for (let i = 0; i < magneticDeposits.length; i++) {
+      const dep = magneticDeposits[i];
+      dep.x += dep.vx * dt;
+      dep.y += dep.vy * dt;
+
+      // Keep deposits smoothly drifting within cavern area above the commutator deck
+      const minX = 96;
+      const maxX = LOGICAL_WIDTH - 96;
+      const minY = 128;
+      const maxY = 470;
+      if (dep.x < minX) {
+        dep.x = minX;
+        dep.vx = Math.abs(dep.vx);
+      } else if (dep.x > maxX) {
+        dep.x = maxX;
+        dep.vx = -Math.abs(dep.vx);
+      }
+      if (dep.y < minY) {
+        dep.y = minY;
+        dep.vy = Math.abs(dep.vy);
+      } else if (dep.y > maxY) {
+        dep.y = maxY;
+        dep.vy = -Math.abs(dep.vy);
+      }
+
+      if (dep.tremorRing > 0) dep.tremorRing = Math.max(0, dep.tremorRing - dt * 1.8);
+      dep.warning =
+        Math.hypot(dep.x - player.x, dep.y - player.y) < dep.fieldRadius + 24;
+
       for (const p of dep.orbiters) {
         p.angle += p.speed * dt;
+      }
+
+      // Deposit-to-deposit collision detection + magnetic tremor
+      for (let j = i + 1; j < magneticDeposits.length; j++) {
+        const other = magneticDeposits[j];
+        const dx = other.x - dep.x;
+        const dy = other.y - dep.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const minDist = dep.radius + other.radius + 14;
+        if (dist < minDist) {
+          const nx = dx / dist;
+          const ny = dy / dist;
+          const overlap = (minDist - dist) * 0.5;
+          dep.x -= nx * overlap;
+          dep.y -= ny * overlap;
+          other.x += nx * overlap;
+          other.y += ny * overlap;
+
+          // Swap velocity along collision normal
+          const tx = dep.vx;
+          const ty = dep.vy;
+          dep.vx = other.vx;
+          dep.vy = other.vy;
+          other.vx = tx;
+          other.vy = ty;
+
+          dep.tremorRing = 1.0;
+          other.tremorRing = 1.0;
+          triggerShake(0.16, 4.5);
+          spawnBurst((dep.x + other.x) * 0.5, (dep.y + other.y) * 0.5, "#7dc8ff", 10, 120);
+        }
       }
     }
 
@@ -995,6 +1056,21 @@
         const dir = dep.polarity === player.polarity ? 1 : -1; // attract same, gently repel opposite
         player.vx += (dx / dist) * strength * dir * dt;
         player.vy += (dy / dist) * strength * dir * dt;
+      } else if (dist <= dep.radius + player.radius) {
+        // Player-deposit collision bounce + magnetic tremor
+        const nx = dx / dist;
+        const ny = dy / dist;
+        player.vx -= nx * 240;
+        player.vy -= ny * 240;
+        dep.tremorRing = 1.0;
+        triggerShake(0.18, 5.5);
+        spawnBurst(
+          (dep.x + player.x) * 0.5,
+          (dep.y + player.y) * 0.5,
+          dep.polarity === POLARITY.COBALT ? COLORS.cobalt : COLORS.amber,
+          10,
+          130
+        );
       }
     }
     if (player.x < padX) {
@@ -2040,6 +2116,30 @@
       ctx.beginPath();
       ctx.arc(0, 0, dep.fieldRadius, 0, Math.PI * 2);
       ctx.fill();
+
+      // Magnetic tremor shockwave ring on collision
+      if (dep.tremorRing > 0) {
+        const tr = dep.radius + (1 - dep.tremorRing) * dep.fieldRadius * 1.15;
+        ctx.strokeStyle = `rgba(255, 224, 130, ${dep.tremorRing * 0.75})`;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, tr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Proximity warning ring & badge when near player
+      if (dep.warning) {
+        const wb = 0.55 + 0.45 * Math.sin(elapsedTime * 14);
+        ctx.strokeStyle = `rgba(255, 110, 90, ${0.55 * wb})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, dep.radius + 10, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.font = "800 13px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillStyle = `rgba(255, 175, 100, ${0.9 * wb})`;
+        ctx.fillText("!", 0, -dep.radius - 14);
+      }
 
       // Rotating dashed magnetic field indicator rings
       ctx.save();
