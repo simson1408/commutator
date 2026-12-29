@@ -62,6 +62,13 @@
     syncFeedbackTimer: 0,
     syncBonusTimer: 0,      // brief boost after a timed sync flip
     syncWindowHalf: 0.42,   // radians around 0°/180° considered in-sync
+    // Periodic EMP interference rules
+    lastUsedSwitchId: "A",
+    empInterval: 15.0,
+    empCountdown: 15.0,
+    empLockTimer: 0,
+    lockedSwitchId: null,
+    empFlash: 0,
     leftSwitch: {
       id: "A",
       keyLabel: "A",
@@ -85,7 +92,15 @@
   };
 
   function flipSwitch(sw) {
+    // Ignore flips on the EMP-locked switch; allow using the other switch
+    if (commutator.lockedSwitchId === sw.id && commutator.empLockTimer > 0) {
+      addFloater(sw.x, sw.y - 36, "EMP LOCKED!", "#b892ff");
+      spawnBurst(sw.x, sw.y, "#9d6bff", 6, 80);
+      return;
+    }
+
     sw.on = !sw.on;
+    commutator.lastUsedSwitchId = sw.id;
     const sparkX = sw.id === "A" ? commutator.cx - commutator.radius : commutator.cx + commutator.radius;
     const sparkColor = sw.on ? COLORS.cobalt : "#ff6b6b";
     spawnBurst(sparkX, commutator.cy, sparkColor, 10, 110);
@@ -660,6 +675,31 @@
     }
     if (commutator.syncBonusTimer > 0) {
       commutator.syncBonusTimer = Math.max(0, commutator.syncBonusTimer - dt);
+    }
+
+    // Periodic EMP pulse: locks the most recently used switch temporarily
+    if (commutator.empFlash > 0) {
+      commutator.empFlash = Math.max(0, commutator.empFlash - dt * 2.2);
+    }
+    if (gameState === STATE.PLAYING) {
+      if (commutator.empLockTimer > 0) {
+        commutator.empLockTimer = Math.max(0, commutator.empLockTimer - dt);
+        if (commutator.empLockTimer <= 0) {
+          commutator.lockedSwitchId = null;
+          commutator.empCountdown = commutator.empInterval;
+        }
+      } else {
+        commutator.empCountdown -= dt;
+        if (commutator.empCountdown <= 0) {
+          commutator.lockedSwitchId = commutator.lastUsedSwitchId || "A";
+          commutator.empLockTimer = 4.5;
+          commutator.empFlash = 1.0;
+          triggerShake(0.22, 6);
+          const lockedSw = commutator.lockedSwitchId === "A" ? ls : rs;
+          spawnBurst(lockedSw.x, lockedSw.y, "#a478ff", 18, 180);
+          addFloater(lockedSw.x, lockedSw.y - 38, `EMP LOCK: BRUSH ${lockedSw.id}`, "#c5a3ff");
+        }
+      }
     }
 
     // Closed circuit requires BOTH brush contact switches ON
@@ -1508,17 +1548,44 @@
       ctx.fill();
       ctx.shadowBlur = 0;
 
-      // Clear ON / OFF label
+      // Clear ON / OFF label (or LOCKED during EMP)
+      const isLocked = commutator.lockedSwitchId === sw.id && commutator.empLockTimer > 0;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.font = "800 18px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = sw.on ? "#e8fff3" : "#9aa8bd";
-      ctx.fillText(sw.on ? "ON" : "OFF", x + 32, y + 19);
+      ctx.fillStyle = isLocked ? "#d3b8ff" : sw.on ? "#e8fff3" : "#9aa8bd";
+      ctx.fillText(isLocked ? "LOCKED" : sw.on ? "ON" : "OFF", x + 32, y + 19);
 
-      // Brush ID & key hint
+      // Brush ID & key hint (or remaining lock countdown)
       ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = sw.on ? activeColor : "#6e829e";
-      ctx.fillText(`BRUSH ${sw.id}  [${sw.keyLabel}]`, x + 12, y + 43);
+      ctx.fillStyle = isLocked ? "#b68cff" : sw.on ? activeColor : "#6e829e";
+      ctx.fillText(
+        isLocked
+          ? `EMP: ${commutator.empLockTimer.toFixed(1)}s`
+          : `BRUSH ${sw.id}  [${sw.keyLabel}]`,
+        x + 12,
+        y + 43
+      );
+
+      // Electrical interference overlay on locked switch
+      if (isLocked) {
+        ctx.strokeStyle = "rgba(180, 128, 255, 0.85)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x - 2, y - 2, sw.w + 4, sw.h + 4);
+        ctx.fillStyle = "rgba(160, 102, 255, 0.16)";
+        ctx.fillRect(x, y, sw.w, sw.h);
+        // Flickering static arc lines
+        ctx.strokeStyle = "#e0ccff";
+        ctx.lineWidth = 1.4;
+        for (let i = 0; i < 2; i++) {
+          const sy = y + 8 + ((elapsedTime * 90 + i * 27) % (sw.h - 14));
+          ctx.beginPath();
+          ctx.moveTo(x + 4, sy);
+          ctx.lineTo(x + sw.w * 0.4, sy + (Math.random() - 0.5) * 8);
+          ctx.lineTo(x + sw.w - 4, sy + (Math.random() - 0.5) * 4);
+          ctx.stroke();
+        }
+      }
     };
 
     drawSwitchBox(ls, COLORS.cobalt);
@@ -1670,6 +1737,33 @@
       ctx.globalAlpha = Math.min(1, commutator.syncFeedbackTimer * 1.4);
       ctx.fillText(commutator.syncFeedback, cx, meterY - 26);
       ctx.globalAlpha = 1;
+    }
+
+    // EMP countdown / active lock indicator
+    if (gameState === STATE.PLAYING) {
+      ctx.font = "700 11px 'Segoe UI', system-ui, sans-serif";
+      if (commutator.empLockTimer > 0 && commutator.lockedSwitchId) {
+        const other = commutator.lockedSwitchId === "A" ? "B [D]" : "A [A]";
+        ctx.fillStyle = "#c9a6ff";
+        ctx.fillText(
+          `EMP ACTIVE: BRUSH ${commutator.lockedSwitchId} LOCKED (${commutator.empLockTimer.toFixed(1)}s) — USE BRUSH ${other}`,
+          cx,
+          meterY + 24
+        );
+      } else {
+        ctx.fillStyle = commutator.empCountdown < 4 ? "#ff9e80" : "#7e95b5";
+        ctx.fillText(
+          `NEXT EMP IN: ${Math.ceil(commutator.empCountdown)}s`,
+          cx,
+          meterY + 24
+        );
+      }
+    }
+
+    // Brief screen-wide EMP interference flash
+    if (commutator.empFlash > 0) {
+      ctx.fillStyle = `rgba(145, 92, 255, ${commutator.empFlash * 0.22})`;
+      ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     }
 
     ctx.restore();
