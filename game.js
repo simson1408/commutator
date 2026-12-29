@@ -38,6 +38,13 @@
     cy: 596,
     radius: 44,
     rotorAngle: 0,
+    rotorSpeed: 0,
+    motorAngle: 0,
+    motorSpeed: 0,
+    sourceVoltage: 24.0,
+    voltage: 24.0,
+    current: 0.0,
+    circuitClosed: false,
     leftSwitch: {
       id: "A",
       keyLabel: "A",
@@ -579,13 +586,29 @@
       shakeTimer = Math.max(0, shakeTimer - dt);
     }
 
-    // Animate commutator brush arms and rotor
+    // Animate commutator brush arms, circuit state, and rotor/motor speed
     const ls = commutator.leftSwitch;
     const rs = commutator.rightSwitch;
     ls.armProgress += ((ls.on ? 1 : 0) - ls.armProgress) * Math.min(1, dt * 14);
     rs.armProgress += ((rs.on ? 1 : 0) - rs.armProgress) * Math.min(1, dt * 14);
-    const activeCount = (ls.on ? 1 : 0) + (rs.on ? 1 : 0);
-    commutator.rotorAngle += dt * (activeCount === 2 ? 3.2 : activeCount === 1 ? 1.6 : 0.15);
+
+    // Closed circuit requires BOTH brush contact switches ON
+    commutator.circuitClosed = ls.on && rs.on;
+    const targetVoltage = commutator.circuitClosed ? commutator.sourceVoltage : 0.0;
+    const targetCurrent = commutator.circuitClosed ? 4.8 : 0.0;
+    commutator.voltage += (targetVoltage - commutator.voltage) * Math.min(1, dt * 10);
+    commutator.current += (targetCurrent - commutator.current) * Math.min(1, dt * 10);
+    if (!commutator.circuitClosed && commutator.current < 0.05) commutator.current = 0;
+    if (!commutator.circuitClosed && commutator.voltage < 0.05) commutator.voltage = 0;
+
+    // Spin rotor & motor when closed; smoothly stop when circuit breaks
+    const targetSpeed = commutator.circuitClosed ? 4.2 : 0;
+    commutator.rotorSpeed += (targetSpeed - commutator.rotorSpeed) * Math.min(1, dt * 4.5);
+    commutator.motorSpeed += (targetSpeed * 1.35 - commutator.motorSpeed) * Math.min(1, dt * 3.8);
+    if (!commutator.circuitClosed && commutator.rotorSpeed < 0.02) commutator.rotorSpeed = 0;
+    if (!commutator.circuitClosed && commutator.motorSpeed < 0.02) commutator.motorSpeed = 0;
+    commutator.rotorAngle += commutator.rotorSpeed * dt;
+    commutator.motorAngle += commutator.motorSpeed * dt;
 
     if (gameState !== STATE.PLAYING) {
       return;
@@ -1387,6 +1410,140 @@
 
     drawSwitchBox(ls, COLORS.cobalt);
     drawSwitchBox(rs, COLORS.amber);
+
+    // Power source (left of pedestal) & rotating motor (right of pedestal)
+    const srcX = 282;
+    const srcY = cy;
+    const motX = 998;
+    const motY = cy;
+
+    const drawAnimatedWire = (points, active, color, speed = 1.6) => {
+      ctx.strokeStyle = active ? color : "#22344d";
+      ctx.lineWidth = active ? 4 : 3;
+      if (active) {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 10;
+      }
+      ctx.beginPath();
+      points.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      if (active) {
+        ctx.save();
+        ctx.strokeStyle = "#e6f7ff";
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([8, 16]);
+        ctx.lineDashOffset = -elapsedTime * 72 * speed;
+        ctx.beginPath();
+        points.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+        ctx.stroke();
+        ctx.restore();
+      }
+    };
+
+    const closed = commutator.circuitClosed;
+    // Power Source -> Switch A (energized whenever source is connected)
+    drawAnimatedWire(
+      [
+        [srcX + 46, srcY - 10],
+        [ls.x - ls.w * 0.5, cy],
+      ],
+      ls.on,
+      COLORS.cobalt
+    );
+    // Switch B -> Motor (energized only when circuit is closed)
+    drawAnimatedWire(
+      [
+        [rs.x + rs.w * 0.5, cy],
+        [motX - 46, motY - 10],
+      ],
+      closed,
+      COLORS.amber
+    );
+    // Return ground wire: Motor -> Power Source (bottom rail)
+    drawAnimatedWire(
+      [
+        [motX - 46, motY + 20],
+        [motX - 46, cy + 54],
+        [srcX + 46, cy + 54],
+        [srcX + 46, srcY + 20],
+      ],
+      closed,
+      "#4dff9e",
+      1.3
+    );
+
+    // Power Source box
+    ctx.fillStyle = "#111c2d";
+    ctx.strokeStyle = COLORS.cobalt;
+    ctx.lineWidth = 2.2;
+    ctx.fillRect(srcX - 46, srcY - 38, 92, 76);
+    ctx.strokeRect(srcX - 46, srcY - 38, 92, 76);
+    ctx.fillStyle = "#1c314f";
+    ctx.fillRect(srcX - 46, srcY - 38, 92, 14);
+    ctx.fillStyle = "#a8d8ff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "700 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("POWER SOURCE", srcX, srcY - 31);
+    ctx.fillStyle = COLORS.cobalt;
+    ctx.font = "800 17px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("24.0 V", srcX, srcY + 2);
+    ctx.fillStyle = "#79a3cc";
+    ctx.font = "600 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("DC CELL", srcX, srcY + 23);
+
+    // Rotating Motor housing
+    ctx.fillStyle = "#111c2d";
+    ctx.strokeStyle = closed ? "#4dff9e" : "#3a4e6b";
+    ctx.lineWidth = closed ? 2.4 : 2;
+    ctx.fillRect(motX - 46, motY - 38, 92, 76);
+    ctx.strokeRect(motX - 46, motY - 38, 92, 76);
+    ctx.fillStyle = "#1c2d45";
+    ctx.fillRect(motX - 46, motY - 38, 92, 14);
+    ctx.fillStyle = closed ? "#a8ffd1" : "#8ea8c7";
+    ctx.font = "700 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("MOTOR", motX, motY - 31);
+
+    // Motor spinning rotor
+    ctx.save();
+    ctx.translate(motX, motY + 8);
+    ctx.rotate(commutator.motorAngle);
+    ctx.strokeStyle = closed ? "#4dff9e" : "#4b5e78";
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 20, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * 20, Math.sin(a) * 20);
+      ctx.stroke();
+    }
+    ctx.fillStyle = closed ? "#e8fff3" : "#2e4159";
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Live Voltage & Current readout above the commutator
+    const meterY = cy - 66;
+    ctx.fillStyle = "rgba(10, 19, 32, 0.9)";
+    ctx.strokeStyle = closed ? "rgba(77, 255, 158, 0.7)" : "rgba(255, 90, 95, 0.6)";
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(cx - 128, meterY - 14, 256, 28);
+    ctx.strokeRect(cx - 128, meterY - 14, 256, 28);
+
+    ctx.textAlign = "center";
+    ctx.font = "700 13px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = closed ? "#7dffbb" : "#ff8b94";
+    ctx.fillText(
+      `V: ${commutator.voltage.toFixed(1)}V   |   I: ${commutator.current.toFixed(1)}A   |   ${closed ? "CLOSED" : "OPEN"}`,
+      cx,
+      meterY
+    );
 
     ctx.restore();
   }
