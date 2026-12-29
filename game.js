@@ -69,6 +69,12 @@
     empLockTimer: 0,
     lockedSwitchId: null,
     empFlash: 0,
+    // Overload, instability, stress, overheating & auto-shutdown
+    stress: 0,              // 0..100 %
+    heat: 25,               // 25..100 °C equivalent (%)
+    overload: false,
+    voltageJitter: 0,
+    shutdown: false,
     leftSwitch: {
       id: "A",
       keyLabel: "A",
@@ -92,6 +98,13 @@
   };
 
   function flipSwitch(sw) {
+    // Prevent engaging switches during automatic thermal/overload shutdown
+    if (commutator.shutdown) {
+      addFloater(sw.x, sw.y - 36, "SHUTDOWN — COOLING", "#ff707a");
+      spawnBurst(sw.x, sw.y, "#ff4d5a", 6, 80);
+      return;
+    }
+
     // Ignore flips on the EMP-locked switch; allow using the other switch
     if (commutator.lockedSwitchId === sw.id && commutator.empLockTimer > 0) {
       addFloater(sw.x, sw.y - 36, "EMP LOCKED!", "#b892ff");
@@ -124,6 +137,9 @@
       commutator.syncFeedback = isPerfect ? "SYNC PERFECT! +25" : "GOOD SYNC +10";
       commutator.syncFeedbackColor = isPerfect ? "#4dff9e" : "#7dc8ff";
       commutator.syncFeedbackTimer = 1.25;
+      // Recovery through successful timed switching
+      commutator.stress = Math.max(0, commutator.stress - (isPerfect ? 14 : 7));
+      commutator.heat = Math.max(25, commutator.heat - (isPerfect ? 8 : 4));
       score += isPerfect ? 25 : 10;
       addFloater(sparkX, commutator.cy - 28, isPerfect ? "SYNC!" : "OK", commutator.syncFeedbackColor);
       spawnBurst(commutator.cx, commutator.cy, commutator.syncFeedbackColor, 14, 150);
@@ -132,6 +148,8 @@
       commutator.syncFeedbackColor = "#ff6b78";
       commutator.syncFeedbackTimer = 1.25;
       commutator.rotorSpeed *= 0.72; // slight desync drag
+      commutator.stress = Math.min(100, commutator.stress + 12);
+      commutator.heat = Math.min(100, commutator.heat + 7);
       triggerShake(0.14, 5);
       addFloater(sparkX, commutator.cy - 28, "DESYNC", "#ff6b78");
       spawnBurst(commutator.cx, commutator.cy, "#ff4d5a", 12, 160);
@@ -702,11 +720,70 @@
       }
     }
 
-    // Closed circuit requires BOTH brush contact switches ON
-    commutator.circuitClosed = ls.on && rs.on;
+    // Closed circuit requires BOTH brush contact switches ON (and not in shutdown)
+    commutator.circuitClosed = ls.on && rs.on && !commutator.shutdown;
+
+    if (gameState === STATE.PLAYING) {
+      if (commutator.circuitClosed) {
+        // Sustained closed-circuit load slowly builds stress & generator heat
+        commutator.stress = Math.min(100, commutator.stress + 2.8 * dt);
+        commutator.heat = Math.min(100, commutator.heat + 2.1 * dt);
+        commutator.overload = commutator.stress >= 72 || commutator.heat >= 78;
+
+        // Occasional electrical sparks when stressed or overheating
+        if (commutator.overload && Math.random() < dt * 8) {
+          spawnBurst(
+            commutator.cx + (Math.random() - 0.5) * 90,
+            commutator.cy + (Math.random() - 0.5) * 30,
+            "#ffae42",
+            4,
+            130
+          );
+        }
+        if (commutator.heat >= 75 && Math.random() < dt * 6) {
+          spawnBurst(130 + (Math.random() - 0.5) * 40, 550, "#ff6b4a", 3, 100);
+        }
+
+        // Automatic safety shutdown on critical stress or overheat
+        if (commutator.stress >= 100 || commutator.heat >= 100) {
+          commutator.shutdown = true;
+          ls.on = false;
+          rs.on = false;
+          commutator.circuitClosed = false;
+          commutator.overload = false;
+          triggerShake(0.32, 9);
+          spawnBurst(commutator.cx, commutator.cy, "#ff4d5a", 24, 220);
+          spawnBurst(130, 570, "#ff7847", 18, 180);
+          addFloater(commutator.cx, commutator.cy - 44, "AUTO SHUTDOWN!", "#ff6b78");
+        }
+      } else {
+        // Recovery / cooling when circuit is open
+        const coolRate = commutator.shutdown ? 14 : 9.5;
+        commutator.stress = Math.max(0, commutator.stress - coolRate * dt);
+        commutator.heat = Math.max(25, commutator.heat - (coolRate * 0.85) * dt);
+        commutator.overload = false;
+        if (commutator.shutdown && commutator.stress <= 30 && commutator.heat <= 48) {
+          commutator.shutdown = false;
+          addFloater(commutator.cx, commutator.cy - 44, "SYSTEM RECOVERED", "#4dff9e");
+        }
+      }
+    }
+
+    // Voltage instability increases with circuit stress
+    const instabilityAmp = commutator.circuitClosed
+      ? (commutator.stress / 100) * 3.8 + (commutator.overload ? 2.4 : 0)
+      : 0;
+    commutator.voltageJitter =
+      instabilityAmp > 0 ? Math.sin(elapsedTime * 27) * instabilityAmp : 0;
+
     const syncBoost = commutator.syncBonusTimer > 0 ? 1.15 : 1.0;
-    const targetVoltage = commutator.circuitClosed ? commutator.sourceVoltage * syncBoost : 0.0;
-    const targetCurrent = commutator.circuitClosed ? 4.8 * syncBoost : 0.0;
+    const overloadSurge = commutator.overload ? 1.22 : 1.0;
+    const targetVoltage = commutator.circuitClosed
+      ? Math.max(0, commutator.sourceVoltage * syncBoost + commutator.voltageJitter)
+      : 0.0;
+    const targetCurrent = commutator.circuitClosed
+      ? 4.8 * syncBoost * overloadSurge
+      : 0.0;
     commutator.voltage += (targetVoltage - commutator.voltage) * Math.min(1, dt * 10);
     commutator.current += (targetCurrent - commutator.current) * Math.min(1, dt * 10);
     if (!commutator.circuitClosed && commutator.current < 0.05) commutator.current = 0;
@@ -1265,12 +1342,24 @@
     ctx.fillStyle = "#22344d";
     ctx.fillRect(gx, gy, 118, 10);
 
-    // Glowing cobalt reactor window
+    // Glowing cobalt reactor window (shifts amber/red when generator overheats)
     const corePulse = 0.78 + Math.sin(elapsedTime * 3.2) * 0.22;
-    ctx.fillStyle = `rgba(56, 163, 255, ${0.32 * corePulse})`;
+    const overheat = commutator.heat >= 75;
+    ctx.fillStyle = overheat
+      ? `rgba(255, 84, 56, ${0.42 * corePulse})`
+      : `rgba(56, 163, 255, ${0.32 * corePulse})`;
     ctx.fillRect(gx + 18, gy + 24, 42, 46);
-    ctx.fillStyle = `rgba(120, 212, 255, ${0.65 * corePulse})`;
+    ctx.fillStyle = overheat
+      ? `rgba(255, 164, 92, ${0.78 * corePulse})`
+      : `rgba(120, 212, 255, ${0.65 * corePulse})`;
     ctx.fillRect(gx + 26, gy + 32, 26, 30);
+
+    // Compact generator heat bar above housing
+    const hRatio = Math.min(1, (commutator.heat - 25) / 75);
+    ctx.fillStyle = "#0a121f";
+    ctx.fillRect(gx, gy - 12, 118, 7);
+    ctx.fillStyle = overheat ? "#ff5252" : commutator.heat >= 55 ? "#ffaa2b" : "#38a3ff";
+    ctx.fillRect(gx + 1, gy - 11, 116 * Math.max(0.03, hRatio), 5);
 
     // Spinning flywheel/coil on right side of generator
     const fx = gx + 88;
@@ -1739,10 +1828,24 @@
       ctx.globalAlpha = 1;
     }
 
-    // EMP countdown / active lock indicator
+    // EMP / Overload / Shutdown status strip
     if (gameState === STATE.PLAYING) {
       ctx.font = "700 11px 'Segoe UI', system-ui, sans-serif";
-      if (commutator.empLockTimer > 0 && commutator.lockedSwitchId) {
+      if (commutator.shutdown) {
+        ctx.fillStyle = "#ff6b78";
+        ctx.fillText(
+          `AUTO SHUTDOWN — COOLING  |  STRESS: ${Math.round(commutator.stress)}%  |  TEMP: ${Math.round(commutator.heat)}°C`,
+          cx,
+          meterY + 24
+        );
+      } else if (commutator.overload) {
+        ctx.fillStyle = "#ffaa44";
+        ctx.fillText(
+          `OVERLOAD WARNING!  STRESS: ${Math.round(commutator.stress)}%  |  TEMP: ${Math.round(commutator.heat)}°C  — SYNC OR OPEN TO COOL`,
+          cx,
+          meterY + 24
+        );
+      } else if (commutator.empLockTimer > 0 && commutator.lockedSwitchId) {
         const other = commutator.lockedSwitchId === "A" ? "B [D]" : "A [A]";
         ctx.fillStyle = "#c9a6ff";
         ctx.fillText(
@@ -1753,7 +1856,7 @@
       } else {
         ctx.fillStyle = commutator.empCountdown < 4 ? "#ff9e80" : "#7e95b5";
         ctx.fillText(
-          `NEXT EMP IN: ${Math.ceil(commutator.empCountdown)}s`,
+          `STRESS: ${Math.round(commutator.stress)}%  |  TEMP: ${Math.round(commutator.heat)}°C  |  NEXT EMP: ${Math.ceil(commutator.empCountdown)}s`,
           cx,
           meterY + 24
         );
