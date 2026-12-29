@@ -1606,6 +1606,9 @@
     // Interactive two-node cobalt alloy commutator & brush switches
     drawCommutatorAssembly();
 
+    // Final cobalt reactor chamber centerpiece (rear focal dome)
+    drawReactorChamber();
+
     // Glowing magnetic ore deposits with influence areas & field indicators
     drawMagneticDeposits();
 
@@ -2253,6 +2256,121 @@
       ctx.fillStyle = `rgba(145, 92, 255, ${commutator.empFlash * 0.22})`;
       ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     }
+
+    ctx.restore();
+  }
+
+  function drawReactorChamber() {
+    const rx = LOGICAL_WIDTH * 0.5;
+    const ry = 320;
+    const r = 92;
+    const active = commutator.circuitClosed;
+    const tempRatio = Math.min(1, Math.max(0, (commutator.heat - 25) / 75));
+    const stability = Math.max(
+      0,
+      Math.min(
+        100,
+        100 - Math.abs(commutator.magCurrentJitter) * 18 - Math.abs(commutator.voltageJitter) * 6
+      )
+    );
+    const hot = commutator.heat >= 75;
+    const coreColor = hot ? "#ff6847" : active ? "#4fd8ff" : "#2e6ca8";
+
+    ctx.save();
+    ctx.translate(rx, ry);
+
+    // Subtle atmospheric plasma halo behind chamber
+    const halo = ctx.createRadialGradient(0, 0, 20, 0, 0, r * 2.1);
+    halo.addColorStop(
+      0,
+      hot
+        ? "rgba(255, 92, 56, 0.22)"
+        : active
+          ? "rgba(56, 198, 255, 0.22)"
+          : "rgba(38, 102, 180, 0.10)"
+    );
+    halo.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer counter-rotating turbine ring
+    ctx.save();
+    ctx.rotate(-elapsedTime * (active ? 0.55 : 0.12));
+    ctx.strokeStyle = hot ? "rgba(255, 118, 84, 0.42)" : "rgba(79, 178, 255, 0.35)";
+    ctx.lineWidth = 6;
+    ctx.setLineDash([18, 12]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 16, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Inner rotating machinery ring with stabilizer fins
+    ctx.save();
+    ctx.rotate(elapsedTime * (active ? 0.9 + commutator.rotorSpeed * 0.15 : 0.18));
+    ctx.strokeStyle = hot ? "#ff8261" : active ? "#5ecbff" : "#2c4666";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 6 orbital electrical nodes around the reactor core
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const nx = Math.cos(a) * (r - 6);
+      const ny = Math.sin(a) * (r - 6);
+
+      // Arc spoke to core
+      ctx.strokeStyle = active ? "rgba(120, 224, 255, 0.48)" : "rgba(62, 92, 130, 0.35)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(nx, ny);
+      ctx.stroke();
+
+      // Node capacitor dot
+      ctx.fillStyle = hot ? "#ffae66" : active ? "#a8f0ff" : "#3a5578";
+      ctx.beginPath();
+      ctx.arc(nx, ny, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Central pulsing cobalt reactor core
+    const pulse = 0.85 + Math.sin(elapsedTime * 3.6) * 0.15;
+    const coreGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, 34 * pulse);
+    coreGrad.addColorStop(0, "#ffffff");
+    coreGrad.addColorStop(0.45, coreColor);
+    coreGrad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 34 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Flanking diegetic indicators: Reactor Temp (left) & Stability (right)
+    const drawGauge = (x, label, ratio, valueText, fillColor) => {
+      ctx.fillStyle = "rgba(9, 17, 30, 0.72)";
+      ctx.strokeStyle = "rgba(110, 152, 200, 0.42)";
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(x, -42, 12, 84);
+      ctx.strokeRect(x, -42, 12, 84);
+
+      const h = Math.max(3, 80 * Math.min(1, Math.max(0, ratio)));
+      ctx.fillStyle = fillColor;
+      ctx.fillRect(x + 2, 40 - h, 8, h);
+
+      ctx.textAlign = "center";
+      ctx.font = "700 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "#9db6d4";
+      ctx.fillText(label, x + 6, -52);
+      ctx.fillStyle = fillColor;
+      ctx.fillText(valueText, x + 6, 54);
+    };
+
+    drawGauge(-r - 44, "TEMP", tempRatio, `${Math.round(commutator.heat)}°`, hot ? "#ff5a52" : "#ffaa2b");
+    drawGauge(r + 32, "STAB", stability / 100, `${Math.round(stability)}%`, stability >= 75 ? "#4dff9e" : "#ffaa2b");
 
     ctx.restore();
   }
