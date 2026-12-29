@@ -116,6 +116,8 @@
     magPulseTimer: 0,
     magNextPulse: 9.0,
     magCurrentJitter: 0,
+    // Combined EMP + magnetic tremor overlapping hazard state
+    comboHazardTimer: 0,
     leftSwitch: {
       id: "A",
       keyLabel: "A",
@@ -827,6 +829,15 @@
           other.tremorRing = 1.0;
           triggerShake(0.16, 4.5);
           spawnBurst((dep.x + other.x) * 0.5, (dep.y + other.y) * 0.5, "#7dc8ff", 10, 120);
+
+          // Combine moving magnetic tremor with EMP / interference rules (fair pacing)
+          commutator.magPulseTimer = Math.max(commutator.magPulseTimer, 2.2);
+          if (commutator.empLockTimer > 0) {
+            commutator.comboHazardTimer = 3.0;
+            commutator.stress = Math.min(92, commutator.stress + 6); // capped below instant shutdown
+          } else if (commutator.empCountdown > 3.5) {
+            commutator.empCountdown = Math.max(3.5, commutator.empCountdown - 2.0);
+          }
         }
       }
     }
@@ -2053,13 +2064,23 @@
       ctx.globalAlpha = 1;
     }
 
-    // EMP / Overload / Shutdown status strip
+    // EMP / Overload / Shutdown / Combined Hazard status strip
     if (gameState === STATE.PLAYING) {
+      if (commutator.comboHazardTimer > 0) {
+        commutator.comboHazardTimer = Math.max(0, commutator.comboHazardTimer - 0.016);
+      }
       ctx.font = "700 11px 'Segoe UI', system-ui, sans-serif";
       if (commutator.shutdown) {
         ctx.fillStyle = "#ff6b78";
         ctx.fillText(
           `AUTO SHUTDOWN — COOLING  |  STRESS: ${Math.round(commutator.stress)}%  |  TEMP: ${Math.round(commutator.heat)}°C`,
+          cx,
+          meterY + 24
+        );
+      } else if (commutator.comboHazardTimer > 0) {
+        ctx.fillStyle = "#ff7de0";
+        ctx.fillText(
+          `DUAL HAZARD: EMP + MAG TREMOR!  LOCKED: ${commutator.lockedSwitchId} (${commutator.empLockTimer.toFixed(1)}s) — USE OTHER SWITCH`,
           cx,
           meterY + 24
         );
