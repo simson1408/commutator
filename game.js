@@ -1752,45 +1752,64 @@
     ctx.fill();
     ctx.stroke();
 
-    // Rotating two-node alloy segments
+    // Rotating four-node cobalt alloy commutator segments (N1..N4)
     ctx.save();
     ctx.rotate(commutator.rotorAngle);
 
-    // Node A (Cobalt Alloy arc)
-    ctx.strokeStyle = ls.on ? "#4fb2ff" : "#3a5270";
-    ctx.lineWidth = 13;
-    if (ls.on) {
-      ctx.shadowColor = COLORS.cobaltGlow;
-      ctx.shadowBlur = 16;
-    }
-    ctx.beginPath();
-    ctx.arc(0, 0, radius - 6, Math.PI * 0.58, Math.PI * 1.42);
-    ctx.stroke();
+    const nodes = [
+      { id: "N1", start: Math.PI * 0.56, end: Math.PI * 0.94, active: ls.on, color: "#4fb2ff", dim: "#324966" },
+      { id: "N2", start: Math.PI * 1.06, end: Math.PI * 1.44, active: ls.on && rs.on, color: "#68e0ff", dim: "#2e4459" },
+      { id: "N3", start: -Math.PI * 0.44, end: -Math.PI * 0.06, active: rs.on, color: "#ffbc59", dim: "#4b5568" },
+      { id: "N4", start: Math.PI * 0.06, end: Math.PI * 0.44, active: ls.on && rs.on, color: "#4dff9e", dim: "#2c4b42" },
+    ];
 
-    // Node B (Cobalt-Amber Alloy arc)
-    ctx.strokeStyle = rs.on ? "#ffbc59" : "#4b5568";
-    if (rs.on) {
-      ctx.shadowColor = COLORS.amberGlow;
-      ctx.shadowBlur = 16;
-    } else {
+    for (const node of nodes) {
+      // Node feeder pathway to center hub
+      const midA = (node.start + node.end) * 0.5;
+      const fx = Math.cos(midA) * (radius - 12);
+      const fy = Math.sin(midA) * (radius - 12);
+      ctx.strokeStyle = node.active ? node.color : "#223247";
+      ctx.lineWidth = node.active ? 2.4 : 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(fx, fy);
+      ctx.stroke();
+
+      // Current flow indicator pulse on active feeder pathway
+      if (node.active) {
+        const pt = (elapsedTime * 2.2) % 1;
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(fx * pt, fy * pt, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Curved alloy commutator segment
+      ctx.strokeStyle = node.active ? node.color : node.dim;
+      ctx.lineWidth = 13;
+      if (node.active) {
+        ctx.shadowColor = node.color;
+        ctx.shadowBlur = 14;
+      } else {
+        ctx.shadowBlur = 0;
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, radius - 6, node.start, node.end);
+      ctx.stroke();
       ctx.shadowBlur = 0;
+
+      // Disconnected node warning dot
+      if (!node.active) {
+        const bx = Math.cos(midA) * (radius + 2);
+        const by = Math.sin(midA) * (radius + 2);
+        ctx.fillStyle = Math.sin(elapsedTime * 10) > 0 ? "#ff6b78" : "#6b2b33";
+        ctx.beginPath();
+        ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
-    ctx.beginPath();
-    ctx.arc(0, 0, radius - 6, -Math.PI * 0.42, Math.PI * 0.42);
-    ctx.stroke();
 
-    // Insulator seam notches
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = "#09101c";
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(0, -radius - 2);
-    ctx.lineTo(0, -radius + 16);
-    ctx.moveTo(0, radius - 16);
-    ctx.lineTo(0, radius + 2);
-    ctx.stroke();
-
-    // Rotor position index marker (bright white needle on both nodes)
+    // Rotor position index marker (bright white needle on aligned poles)
     const normAng = ((commutator.rotorAngle % Math.PI) + Math.PI) % Math.PI;
     const inSyncNow = Math.min(normAng, Math.PI - normAng) <= commutator.syncWindowHalf;
     ctx.fillStyle = inSyncNow ? "#4dff9e" : "#ffffff";
@@ -1799,6 +1818,16 @@
     ctx.arc(-(radius - 6), 0, 4.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+
+    // Disconnected node count indicator below commutator ring
+    const disconnectedCount =
+      (ls.on ? 0 : 1) + (rs.on ? 0 : 1) + (ls.on && rs.on ? 0 : 2);
+    if (disconnectedCount > 0) {
+      ctx.textAlign = "center";
+      ctx.font = "700 10px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "#ff858e";
+      ctx.fillText(`${disconnectedCount}/4 NODES OPEN`, 0, radius + 24);
+    }
 
     // Fixed sync alignment target markers at 0° and 180°
     ctx.strokeStyle = inSyncNow ? "#4dff9e" : "rgba(255, 214, 102, 0.7)";
