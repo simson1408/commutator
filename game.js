@@ -264,6 +264,7 @@
   const cables = [];
   const warningLights = [];
   const steamPuffs = [];
+  const magneticDeposits = [];
 
   function initMineBackground() {
     dustMotes.length = 0;
@@ -378,6 +379,30 @@
         vy: -22 - Math.random() * 18,
         vx: 8 + Math.random() * 10,
         alpha: Math.random() * 0.25,
+      });
+    }
+
+    // Glowing magnetic ore deposits with influence areas & orbiting flux particles
+    magneticDeposits.length = 0;
+    const depositSpecs = [
+      { x: 255, y: 270, radius: 22, fieldRadius: 128, polarity: POLARITY.COBALT },
+      { x: 1020, y: 295, radius: 24, fieldRadius: 138, polarity: POLARITY.AMBER },
+      { x: 640, y: 215, radius: 20, fieldRadius: 116, polarity: POLARITY.COBALT },
+    ];
+    for (const spec of depositSpecs) {
+      const orbiters = [];
+      for (let i = 0; i < 10; i++) {
+        orbiters.push({
+          angle: (i / 10) * Math.PI * 2,
+          dist: 36 + Math.random() * (spec.fieldRadius - 44),
+          speed: (0.7 + Math.random() * 0.9) * (spec.polarity === POLARITY.COBALT ? 1 : -1),
+          size: 1.6 + Math.random() * 1.8,
+        });
+      }
+      magneticDeposits.push({
+        ...spec,
+        phase: Math.random() * Math.PI * 2,
+        orbiters,
       });
     }
   }
@@ -733,6 +758,13 @@
       }
     }
 
+    // Orbiting flux particles around magnetic ore deposits
+    for (const dep of magneticDeposits) {
+      for (const p of dep.orbiters) {
+        p.angle += p.speed * dt;
+      }
+    }
+
     if (shakeTimer > 0) {
       shakeTimer = Math.max(0, shakeTimer - dt);
     }
@@ -913,6 +945,19 @@
     const padX = 48;
     const padTop = 78;
     const padBottom = 86;
+
+    // Subtle magnetic influence from ore deposits on player craft
+    for (const dep of magneticDeposits) {
+      const dx = dep.x - player.x;
+      const dy = dep.y - player.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      if (dist < dep.fieldRadius && dist > dep.radius + 8) {
+        const strength = (1 - dist / dep.fieldRadius) * 210;
+        const dir = dep.polarity === player.polarity ? 1 : -1; // attract same, gently repel opposite
+        player.vx += (dx / dist) * strength * dir * dt;
+        player.vy += (dy / dist) * strength * dir * dt;
+      }
+    }
     if (player.x < padX) {
       player.x = padX;
       player.vx = 0;
@@ -1349,6 +1394,9 @@
 
     // Interactive two-node cobalt alloy commutator & brush switches
     drawCommutatorAssembly();
+
+    // Glowing magnetic ore deposits with influence areas & field indicators
+    drawMagneticDeposits();
 
     // Ambient floating dust motes
     for (const d of dustMotes) {
@@ -1927,6 +1975,80 @@
     }
 
     ctx.restore();
+  }
+
+  function drawMagneticDeposits() {
+    for (const dep of magneticDeposits) {
+      const isCobalt = dep.polarity === POLARITY.COBALT;
+      const color = isCobalt ? COLORS.cobalt : COLORS.amber;
+      const rgb = isCobalt ? "56, 163, 255" : "255, 173, 59";
+      const pulse = 0.86 + Math.sin(elapsedTime * 2.4 + dep.phase) * 0.14;
+
+      ctx.save();
+      ctx.translate(dep.x, dep.y);
+
+      // Soft magnetic influence area aura
+      const aura = ctx.createRadialGradient(0, 0, dep.radius * 0.4, 0, 0, dep.fieldRadius);
+      aura.addColorStop(0, `rgba(${rgb}, ${0.26 * pulse})`);
+      aura.addColorStop(0.55, `rgba(${rgb}, ${0.09 * pulse})`);
+      aura.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, 0, dep.fieldRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating dashed magnetic field indicator rings
+      ctx.save();
+      ctx.rotate(elapsedTime * (isCobalt ? 0.35 : -0.35));
+      ctx.strokeStyle = `rgba(${rgb}, 0.38)`;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([7, 9]);
+      ctx.beginPath();
+      ctx.arc(0, 0, dep.fieldRadius * 0.65, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([4, 12]);
+      ctx.beginPath();
+      ctx.arc(0, 0, dep.fieldRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Orbiting animated flux particles
+      ctx.fillStyle = isCobalt ? "#9ee0ff" : "#ffe0a3";
+      for (const p of dep.orbiters) {
+        ctx.beginPath();
+        ctx.arc(Math.cos(p.angle) * p.dist, Math.sin(p.angle) * p.dist, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Glowing crystalline ore deposit cluster
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 18 * pulse;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const r = i % 2 === 0 ? dep.radius : dep.radius * 0.68;
+        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.65)";
+      ctx.beginPath();
+      ctx.arc(0, 0, dep.radius * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Small polarity label
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "700 10px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = color;
+      ctx.fillText(isCobalt ? "MAG-N" : "MAG-S", 0, dep.radius + 14);
+
+      ctx.restore();
+    }
   }
 
   function drawOre(o) {
