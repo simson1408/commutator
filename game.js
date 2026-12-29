@@ -33,14 +33,22 @@
     GAMEOVER: "gameover",
   };
 
-  // Level progression: Level 1 = 300s, Level 2 = 45s, Level 3 = 60s (escalating)
+  // Level progression: Lvl 1 = 300s, Lvl 2 = 45s, Lvl 3 = 60s, Lvl 4 = 75s (Final Overdrive)
   let currentLevel = 1;
   let dcGoalSeconds = 300;
   let dcTime = 0;
 
   function configureLevel(level) {
     currentLevel = level;
-    if (level === 3) {
+    if (level === 4) {
+      dcGoalSeconds = 75;
+      commutator.sourceVoltage = 42.0;
+      commutator.empInterval = 7.5;
+      commutator.empCountdown = 7.5;
+      commutator.syncWindowHalf = 0.25; // tightest overdrive window
+      commutator.rotorInertia = 1.35;   // blazing fast rotor
+      commutator.rotorDrag = 0.48;
+    } else if (level === 3) {
       dcGoalSeconds = 60;
       commutator.sourceVoltage = 36.0;
       commutator.empInterval = 9.0;
@@ -655,6 +663,13 @@
       return;
     }
 
+    if ((gameState === STATE.TITLE || gameState === STATE.GAMEOVER || gameState === STATE.WIN) && code === "Digit4") {
+      currentLevel = 4;
+      resetGame();
+      gameState = STATE.PLAYING;
+      return;
+    }
+
     if ((gameState === STATE.TITLE || gameState === STATE.GAMEOVER || gameState === STATE.WIN) && code === "Digit3") {
       currentLevel = 3;
       resetGame();
@@ -683,7 +698,7 @@
     }
 
     if (gameState === STATE.WIN && (code === "Enter" || code === "Space" || code === "KeyR")) {
-      if (code !== "KeyR" && currentLevel < 3) {
+      if (code !== "KeyR" && currentLevel < 4) {
         currentLevel += 1;
       }
       resetGame();
@@ -1004,10 +1019,12 @@
 
     if (gameState === STATE.PLAYING) {
       if (commutator.circuitClosed) {
-        // Sustained closed-circuit load builds stress & heat (ramps up over time in Level 3)
-        const lvl3Ramp = currentLevel === 3 ? 1 + (dcTime / dcGoalSeconds) * 0.6 : 1;
-        const stressRate = (currentLevel === 3 ? 5.8 : currentLevel === 2 ? 5.2 : 2.8) * lvl3Ramp;
-        const heatRate = (currentLevel === 3 ? 4.5 : currentLevel === 2 ? 4.0 : 2.1) * lvl3Ramp;
+        // Sustained closed-circuit load builds stress & heat (ramps up in Levels 3 & 4)
+        const lvlRamp = currentLevel >= 3 ? 1 + (dcTime / dcGoalSeconds) * 0.6 : 1;
+        const baseStress = currentLevel === 4 ? 6.6 : currentLevel === 3 ? 5.8 : currentLevel === 2 ? 5.2 : 2.8;
+        const baseHeat = currentLevel === 4 ? 5.1 : currentLevel === 3 ? 4.5 : currentLevel === 2 ? 4.0 : 2.1;
+        const stressRate = baseStress * lvlRamp;
+        const heatRate = baseHeat * lvlRamp;
         commutator.stress = Math.min(100, commutator.stress + stressRate * dt);
         const coolingDrop = commutator.coolingActive ? 6.2 : 0;
         commutator.heat = Math.max(25, Math.min(100, commutator.heat + (heatRate - coolingDrop) * dt));
@@ -1988,6 +2005,29 @@
     ctx.lineTo(-(radius + 12), 10);
     ctx.stroke();
 
+    // Additional flanking satellite commutator arrays in Level 4 (multiple commutator arrays)
+    if (currentLevel === 4) {
+      const drawSat = (sx, sy, active, color) => {
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(commutator.rotorAngle * 1.45 * (sx < cx ? 1 : -1));
+        ctx.strokeStyle = active ? color : "#2f435c";
+        ctx.lineWidth = 6;
+        ctx.setLineDash([12, 8]);
+        ctx.beginPath();
+        ctx.arc(0, 0, 22, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = active ? color : "#22344d";
+        ctx.beginPath();
+        ctx.arc(0, 0, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+      drawSat(cx - 266, cy - 4, ls.on, COLORS.cobalt);
+      drawSat(cx + 266, cy - 4, rs.on, COLORS.amber);
+    }
+
     // Center axle hub
     const bothOn = ls.on && rs.on;
     ctx.fillStyle = bothOn ? "#d8f0ff" : "#22344d";
@@ -2880,8 +2920,8 @@
     if (gameState === STATE.TITLE) {
       drawOverlay(
         "COBALT COMMUTATOR",
-        "Lvl 1: 300s  •  Lvl 2: 45s  •  Lvl 3: 60s (EMP, Mag Ore & Overload)",
-        "ENTER: LVL 1   •   2: LVL 2   •   3: LVL 3"
+        "4 Levels: Lvl 1 (300s) • Lvl 2 (45s) • Lvl 3 (60s) • Lvl 4 Overdrive (75s)",
+        "ENTER: LVL 1  •  2: LVL 2  •  3: LVL 3  •  4: FINAL CHALLENGE"
       );
     } else if (gameState === STATE.PAUSED) {
       drawOverlay("PAUSED", `Level ${currentLevel} — Take a breather in the cavern.`, "CLICK OR P / ESC: RESUME  •  R: RESTART");
@@ -2909,9 +2949,9 @@
       drawOverlay(
         `LEVEL ${currentLevel} COMPLETE`,
         `Op: ${Math.round(commutator.opTime)}s  •  Stability: ${avgStab}%  •  Rotor Eff: ${avgEff}%  •  OK: ${commutator.syncHits} / Bad: ${badSwitches}  •  EMP: ${commutator.empSurvived}  •  Tremors: ${commutator.tremorSurvived}`,
-        currentLevel < 3
+        currentLevel < 4
           ? `ENTER: NEXT LEVEL (LVL ${currentLevel + 1})   •   R: REPLAY`
-          : "R / ENTER: REPLAY LVL 3   •   1: LVL 1   •   2: LVL 2"
+          : "R / ENTER: REPLAY LVL 4   •   1/2/3: SELECT LEVEL"
       );
 
       // Bronze / Silver / Gold reward badge
@@ -2927,7 +2967,7 @@
       drawOverlay(
         "HULL BREACHED",
         `Level ${currentLevel} DC: ${Math.floor(dcTime)} / ${dcGoalSeconds}s   •   Score: ${score}   •   Best: ${bestScore}`,
-        "R / ENTER: RESTART   •   1: LVL 1   •   2: LVL 2   •   3: LVL 3"
+        "R / ENTER: RESTART   •   1: LVL 1   •   2: LVL 2   •   3: LVL 3   •   4: LVL 4"
       );
     }
 
