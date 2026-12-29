@@ -54,6 +54,14 @@
     current: 0.0,
     power: 0.0,             // electrical power P = V * I (watts)
     circuitClosed: false,
+    // Switch timing & synchronization challenge
+    syncHits: 0,
+    syncAttempts: 0,
+    syncFeedback: "",
+    syncFeedbackColor: "#7dffbb",
+    syncFeedbackTimer: 0,
+    syncBonusTimer: 0,      // brief boost after a timed sync flip
+    syncWindowHalf: 0.42,   // radians around 0°/180° considered in-sync
     leftSwitch: {
       id: "A",
       keyLabel: "A",
@@ -81,6 +89,39 @@
     const sparkX = sw.id === "A" ? commutator.cx - commutator.radius : commutator.cx + commutator.radius;
     const sparkColor = sw.on ? COLORS.cobalt : "#ff6b6b";
     spawnBurst(sparkX, commutator.cy, sparkColor, 10, 110);
+
+    // Evaluate switch timing accuracy against rotor position (aligned at 0 or PI)
+    const norm = ((commutator.rotorAngle % Math.PI) + Math.PI) % Math.PI;
+    const distFromSync = Math.min(norm, Math.PI - norm);
+    const inSync = distFromSync <= commutator.syncWindowHalf;
+
+    commutator.syncAttempts += 1;
+    if (commutator.rotorSpeed < 0.25) {
+      // Starting/stopped rotor counts as a clean manual start
+      commutator.syncHits += 1;
+      commutator.syncFeedback = "START OK";
+      commutator.syncFeedbackColor = "#7dffbb";
+      commutator.syncFeedbackTimer = 1.0;
+    } else if (inSync) {
+      commutator.syncHits += 1;
+      commutator.syncBonusTimer = 2.0;
+      const isPerfect = distFromSync <= commutator.syncWindowHalf * 0.45;
+      commutator.syncFeedback = isPerfect ? "SYNC PERFECT! +25" : "GOOD SYNC +10";
+      commutator.syncFeedbackColor = isPerfect ? "#4dff9e" : "#7dc8ff";
+      commutator.syncFeedbackTimer = 1.25;
+      score += isPerfect ? 25 : 10;
+      addFloater(sparkX, commutator.cy - 28, isPerfect ? "SYNC!" : "OK", commutator.syncFeedbackColor);
+      spawnBurst(commutator.cx, commutator.cy, commutator.syncFeedbackColor, 14, 150);
+    } else {
+      commutator.syncFeedback = "MIS-TIMED!";
+      commutator.syncFeedbackColor = "#ff6b78";
+      commutator.syncFeedbackTimer = 1.25;
+      commutator.rotorSpeed *= 0.72; // slight desync drag
+      triggerShake(0.14, 5);
+      addFloater(sparkX, commutator.cy - 28, "DESYNC", "#ff6b78");
+      spawnBurst(commutator.cx, commutator.cy, "#ff4d5a", 12, 160);
+    }
+
     // Sync player polarity when only one switch is active
     if (commutator.leftSwitch.on && !commutator.rightSwitch.on) {
       player.polarity = POLARITY.COBALT;
@@ -614,10 +655,18 @@
     ls.armProgress += ((ls.on ? 1 : 0) - ls.armProgress) * Math.min(1, dt * 14);
     rs.armProgress += ((rs.on ? 1 : 0) - rs.armProgress) * Math.min(1, dt * 14);
 
+    if (commutator.syncFeedbackTimer > 0) {
+      commutator.syncFeedbackTimer = Math.max(0, commutator.syncFeedbackTimer - dt);
+    }
+    if (commutator.syncBonusTimer > 0) {
+      commutator.syncBonusTimer = Math.max(0, commutator.syncBonusTimer - dt);
+    }
+
     // Closed circuit requires BOTH brush contact switches ON
     commutator.circuitClosed = ls.on && rs.on;
-    const targetVoltage = commutator.circuitClosed ? commutator.sourceVoltage : 0.0;
-    const targetCurrent = commutator.circuitClosed ? 4.8 : 0.0;
+    const syncBoost = commutator.syncBonusTimer > 0 ? 1.15 : 1.0;
+    const targetVoltage = commutator.circuitClosed ? commutator.sourceVoltage * syncBoost : 0.0;
+    const targetCurrent = commutator.circuitClosed ? 4.8 * syncBoost : 0.0;
     commutator.voltage += (targetVoltage - commutator.voltage) * Math.min(1, dt * 10);
     commutator.current += (targetCurrent - commutator.current) * Math.min(1, dt * 10);
     if (!commutator.circuitClosed && commutator.current < 0.05) commutator.current = 0;
@@ -1361,7 +1410,26 @@
     ctx.moveTo(0, radius - 16);
     ctx.lineTo(0, radius + 2);
     ctx.stroke();
+
+    // Rotor position index marker (bright white needle on both nodes)
+    const normAng = ((commutator.rotorAngle % Math.PI) + Math.PI) % Math.PI;
+    const inSyncNow = Math.min(normAng, Math.PI - normAng) <= commutator.syncWindowHalf;
+    ctx.fillStyle = inSyncNow ? "#4dff9e" : "#ffffff";
+    ctx.beginPath();
+    ctx.arc(radius - 6, 0, 4.2, 0, Math.PI * 2);
+    ctx.arc(-(radius - 6), 0, 4.2, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
+
+    // Fixed sync alignment target markers at 0° and 180°
+    ctx.strokeStyle = inSyncNow ? "#4dff9e" : "rgba(255, 214, 102, 0.7)";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(radius + 12, -10);
+    ctx.lineTo(radius + 12, 10);
+    ctx.moveTo(-(radius + 12), -10);
+    ctx.lineTo(-(radius + 12), 10);
+    ctx.stroke();
 
     // Center axle hub
     const bothOn = ls.on && rs.on;
@@ -1585,11 +1653,24 @@
     ctx.textAlign = "center";
     ctx.font = "700 13px 'Segoe UI', system-ui, sans-serif";
     ctx.fillStyle = closed ? "#7dffbb" : "#ff8b94";
+    const acc =
+      commutator.syncAttempts > 0
+        ? Math.round((commutator.syncHits / commutator.syncAttempts) * 100)
+        : 100;
     ctx.fillText(
-      `V: ${commutator.voltage.toFixed(1)}V  |  I: ${commutator.current.toFixed(1)}A  |  P: ${commutator.power.toFixed(0)}W  |  ROTOR: ${rpm} RPM  |  ${closed ? "CLOSED" : "OPEN"}`,
+      `V: ${commutator.voltage.toFixed(1)}V  |  I: ${commutator.current.toFixed(1)}A  |  P: ${commutator.power.toFixed(0)}W  |  ${rpm} RPM  |  SYNC: ${acc}%`,
       cx,
       meterY
     );
+
+    // Floating switch timing feedback banner
+    if (commutator.syncFeedbackTimer > 0 && commutator.syncFeedback) {
+      ctx.font = "800 14px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = commutator.syncFeedbackColor;
+      ctx.globalAlpha = Math.min(1, commutator.syncFeedbackTimer * 1.4);
+      ctx.fillText(commutator.syncFeedback, cx, meterY - 26);
+      ctx.globalAlpha = 1;
+    }
 
     ctx.restore();
   }
