@@ -426,12 +426,14 @@
       });
     }
 
-    // Glowing magnetic ore deposits with influence areas & orbiting flux particles
+    // Multiple glowing magnetic ore deposits with overlapping fields & orbiting flux particles
     magneticDeposits.length = 0;
     const depositSpecs = [
-      { x: 255, y: 270, vx: 52, vy: 28, radius: 22, fieldRadius: 128, polarity: POLARITY.COBALT },
-      { x: 1020, y: 295, vx: -46, vy: 32, radius: 24, fieldRadius: 138, polarity: POLARITY.AMBER },
-      { x: 640, y: 215, vx: 38, vy: -26, radius: 20, fieldRadius: 116, polarity: POLARITY.COBALT },
+      { x: 230, y: 250, vx: 58, vy: 32, radius: 22, fieldRadius: 132, polarity: POLARITY.COBALT },
+      { x: 1030, y: 280, vx: -54, vy: 36, radius: 24, fieldRadius: 140, polarity: POLARITY.AMBER },
+      { x: 640, y: 205, vx: 44, vy: -30, radius: 20, fieldRadius: 122, polarity: POLARITY.COBALT },
+      { x: 420, y: 380, vx: 48, vy: -34, radius: 19, fieldRadius: 118, polarity: POLARITY.AMBER },
+      { x: 860, y: 390, vx: -46, vy: -28, radius: 21, fieldRadius: 126, polarity: POLARITY.COBALT },
     ];
     for (const spec of depositSpecs) {
       const orbiters = [];
@@ -848,7 +850,15 @@
         dep.vy = -Math.abs(dep.vy);
       }
 
-      if (dep.tremorRing > 0) dep.tremorRing = Math.max(0, dep.tremorRing - dt * 1.8);
+      // Occasional subtle direction change so deposits weave dynamically
+      if (Math.random() < dt * 0.22) {
+        const ang = Math.atan2(dep.vy, dep.vx) + (Math.random() - 0.5) * 0.9;
+        const spd = Math.hypot(dep.vx, dep.vy);
+        dep.vx = Math.cos(ang) * spd;
+        dep.vy = Math.sin(ang) * spd;
+      }
+
+      if (dep.tremorRing > 0) dep.tremorRing = Math.max(0, dep.tremorRing - dt * 1.5);
       dep.warning =
         Math.hypot(dep.x - player.x, dep.y - player.y) < dep.fieldRadius + 24;
 
@@ -882,8 +892,8 @@
 
           dep.tremorRing = 1.0;
           other.tremorRing = 1.0;
-          triggerShake(0.16, 4.5);
-          spawnBurst((dep.x + other.x) * 0.5, (dep.y + other.y) * 0.5, "#7dc8ff", 10, 120);
+          triggerShake(0.24, 7.2); // stronger magnetic tremor
+          spawnBurst((dep.x + other.x) * 0.5, (dep.y + other.y) * 0.5, "#7dc8ff", 14, 150);
 
           // Combine moving magnetic tremor with EMP / interference rules (fair pacing)
           if (gameState === STATE.PLAYING && !commutator.shutdown) {
@@ -1920,12 +1930,15 @@
         ctx.fill();
       }
 
-      // Curved alloy commutator segment
-      ctx.strokeStyle = node.active ? node.color : node.dim;
-      ctx.lineWidth = 13;
-      if (node.active) {
-        ctx.shadowColor = node.color;
-        ctx.shadowBlur = 14;
+      // Curved alloy commutator segment (flickers cyan across multiple nodes under mag interference)
+      const magHit =
+        commutator.magInterference > 0.25 &&
+        Math.sin(elapsedTime * 28 + node.start * 3) > 0.1;
+      ctx.strokeStyle = magHit ? "#8ce8ff" : node.active ? node.color : node.dim;
+      ctx.lineWidth = magHit ? 15 : 13;
+      if (node.active || magHit) {
+        ctx.shadowColor = magHit ? "#66dcff" : node.color;
+        ctx.shadowBlur = magHit ? 18 : 14;
       } else {
         ctx.shadowBlur = 0;
       }
@@ -2432,6 +2445,27 @@
   }
 
   function drawMagneticDeposits() {
+    // Draw overlapping magnetic field flux bridges between deposits
+    for (let i = 0; i < magneticDeposits.length; i++) {
+      for (let j = i + 1; j < magneticDeposits.length; j++) {
+        const a = magneticDeposits[i];
+        const b = magneticDeposits[j];
+        const dist = Math.hypot(b.x - a.x, b.y - a.y);
+        if (dist < a.fieldRadius + b.fieldRadius) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(120, 224, 255, 0.32)";
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([6, 8]);
+          ctx.lineDashOffset = -elapsedTime * 36;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
     for (const dep of magneticDeposits) {
       const isCobalt = dep.polarity === POLARITY.COBALT;
       const color = isCobalt ? COLORS.cobalt : COLORS.amber;
